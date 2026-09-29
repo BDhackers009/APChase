@@ -1647,14 +1647,31 @@ fn draw_room_timeline(f: &mut Frame, room: &RoomAvailability, area: Rect) {
             cur = cur.max(c.end_min);
         }
 
-        // After last class → free for rest of day (no fake 18:30 cutoff)
-        timeline_lines.push(Line::from(vec![
-            Span::styled(
-                format!("🟢 {:02}:{:02} onwards ", cur / 60, cur % 60),
-                Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("VACANT (Rest of Day)", Style::default().fg(Color::Green)),
-        ]));
+        // After last class until campus closing time (18:30)
+        let campus_end = 18 * 60 + 30;
+        if cur < campus_end {
+            let dur = campus_end - cur;
+            let dur_str = format!("{}h {}m", dur / 60, dur % 60);
+            timeline_lines.push(Line::from(vec![
+                Span::styled(
+                    format!(
+                        "🟢 {:02}:{:02} - 18:30 ",
+                        cur / 60,
+                        cur % 60
+                    ),
+                    Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(format!("VACANT ({})", dur_str), Style::default().fg(Color::Green)),
+            ]));
+        } else {
+            timeline_lines.push(Line::from(vec![
+                Span::styled(
+                    format!("🟢 {:02}:{:02} onwards ", cur / 60, cur % 60),
+                    Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("VACANT (Rest of Day)", Style::default().fg(Color::Green)),
+            ]));
+        }
     }
 
     let p = Paragraph::new(timeline_lines).block(
