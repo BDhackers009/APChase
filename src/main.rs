@@ -1347,13 +1347,13 @@ fn draw_timetable_tab(f: &mut Frame, app: &mut App, area: Rect) {
     let table = Table::new(
         rows,
         [
-            Constraint::Length(6),  // Day
+            Constraint::Length(5),  // Day
             Constraint::Length(16), // Date
-            Constraint::Length(15), // Time
-            Constraint::Length(16), // Classroom
-            Constraint::Length(12), // Location
-            Constraint::Min(30),    // Module
-            Constraint::Min(20),    // Lecturer
+            Constraint::Length(13), // Time
+            Constraint::Length(30), // Classroom (API values reach 30 chars)
+            Constraint::Length(10), // Location
+            Constraint::Min(18),    // Module
+            Constraint::Min(18),    // Lecturer
         ],
     )
     .header(
