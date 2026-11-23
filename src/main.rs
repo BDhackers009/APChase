@@ -263,6 +263,8 @@ enum WorkerResponse {
         save: bool,
     },
     TimetableLoaded {
+        intake: String,
+        group: String,
         week: String,
         classes: Vec<ClassRow>,
     },
@@ -273,9 +275,12 @@ enum WorkerResponse {
     WeekTimetableLoaded(Vec<ScheduledClass>),
     QuickLookupProfile {
         tp: String,
-        intakes: Vec<String>,
         intake: String,
         group: String,
+    },
+    QuickLookupExams {
+        intake: String,
+        exams: Vec<Exam>,
     },
     Error(String),
 }
@@ -305,11 +310,25 @@ impl Tab {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+struct TimetableKey {
+    intake: String,
+    group: String,
+    week: String,
+}
+
+struct LookupIdentity {
+    tp: Option<String>,
+    intake: String,
+    group: String,
+}
+
 struct App {
     tab: Tab,
     config: Config,
+    lookup: Option<LookupIdentity>,
     classes: Vec<ClassRow>,
-    classes_cache: HashMap<String, Vec<ClassRow>>,
+    classes_cache: HashMap<TimetableKey, Vec<ClassRow>>,
     exams: Vec<Exam>,
     week_offset: i64,
     day_filter: Option<Weekday>,
@@ -335,6 +354,7 @@ struct App {
     // Status
     status: String,
     loading: bool,
+    pending_requests: u32,
     spinner_idx: usize,
     should_quit: bool,
 
@@ -361,6 +381,7 @@ impl App {
         let mut app = Self {
             tab: if config.tp.is_empty() { Tab::Profile } else { Tab::Timetable },
             config,
+            lookup: None,
             classes: vec![],
             classes_cache: HashMap::new(),
             exams: vec![],
@@ -380,6 +401,7 @@ impl App {
             input_callback: None,
             status,
             loading: false,
+            pending_requests: 0,
             spinner_idx: 0,
             should_quit: false,
             req_tx,
@@ -402,6 +424,34 @@ impl App {
         }
     }
 
+    fn active_intake(&self) -> &str {
+        self.lookup
+            .as_ref()
+            .map(|l| l.intake.as_str())
+            .unwrap_or(&self.config.intake)
+    }
+
+    fn active_group(&self) -> &str {
+        self.lookup
+            .as_ref()
+            .map(|l| l.group.as_str())
+            .unwrap_or(&self.config.group)
+    }
+
+    fn active_tp(&self) -> &str {
+        self.lookup
+            .as_ref()
+            .and_then(|l| l.tp.as_deref())
+            .unwrap_or(&self.config.tp)
+    }
+
+    fn dispatch(&mut self, req: WorkerRequest) {
+        if self.req_tx.send(req).is_ok() {
+            self.pending_requests += 1;
+            self.loading = true;
+        }
+    }
+
     fn monday_of_offset(&self) -> NaiveDate {
         let today = Local::now().date_naive();
         let days_from_mon = today.weekday().num_days_from_monday() as i64;
@@ -410,46 +460,45 @@ impl App {
     }
 
     fn load_current_timetable(&mut self) {
-        if self.config.intake.is_empty() {
+        let intake = self.active_intake().to_string();
+        let group = self.active_group().to_string();
+        if intake.is_empty() || group.is_empty() {
             return;
         }
         let week = self.monday_of_offset().format("%Y-%m-%d").to_string();
+        let key = TimetableKey {
+            intake: intake.clone(),
+            group: group.clone(),
+            week: week.clone(),
+        };
 
-        if let Some(cached) = self.classes_cache.get(&week) {
+        if let Some(cached) = self.classes_cache.get(&key) {
             self.classes = cached.clone();
             self.status = format!("Timetable for week {} (cached)", week);
             self.timetable_table_state.select(if self.classes.is_empty() { None } else { Some(0) });
             return;
         }
 
-        self.loading = true;
         self.status = format!("Fetching timetable for week {}...", week);
-        let _ = self.req_tx.send(WorkerRequest::FetchTimetable {
-            intake: self.config.intake.clone(),
-            group: self.config.group.clone(),
-            week,
-        });
+        self.dispatch(WorkerRequest::FetchTimetable { intake, group, week });
     }
 
     fn load_current_exams(&mut self) {
-        if self.config.intake.is_empty() {
+        let intake = self.active_intake().to_string();
+        if intake.is_empty() {
             return;
         }
-        self.loading = true;
-        self.status = format!("Fetching exams for {}...", self.config.intake);
-        let _ = self.req_tx.send(WorkerRequest::FetchExams {
-            intake: self.config.intake.clone(),
-        });
+        self.status = format!("Fetching exams for {}...", intake);
+        self.dispatch(WorkerRequest::FetchExams { intake });
     }
 
     fn load_week_timetable(&mut self, force_refresh: bool) {
-        self.loading = true;
         self.status = if force_refresh {
             "Downloading fresh university classroom schedules from APU S3...".into()
         } else {
             "Loading university classroom schedules...".into()
         };
-        let _ = self.req_tx.send(WorkerRequest::FetchWeekTimetable { force_refresh });
+        self.dispatch(WorkerRequest::FetchWeekTimetable { force_refresh });
     }
 
     fn filtered_classes(&self) -> Vec<&ClassRow> {
@@ -705,13 +754,28 @@ fn room_search_matches(room: &str, query: &str) -> bool {
     false
 }
 
+fn iso_time_slice(s: &str) -> Option<&str> {
+    let slice = s.get(11..16)?;
+    let bytes = slice.as_bytes();
+    if bytes.len() == 5
+        && bytes[0].is_ascii_digit()
+        && bytes[1].is_ascii_digit()
+        && bytes[2] == b':'
+        && bytes[3].is_ascii_digit()
+        && bytes[4].is_ascii_digit()
+    {
+        Some(slice)
+    } else {
+        None
+    }
+}
+
 fn parse_time_to_minutes(iso: Option<&str>, plain: Option<&str>) -> Option<u32> {
     if let Some(s) = iso {
-        if s.len() >= 16 {
-            let h: u32 = s[11..13].parse().ok()?;
-            let m: u32 = s[14..16].parse().ok()?;
-            return Some(h * 60 + m);
-        }
+        let time = iso_time_slice(s)?;
+        let h: u32 = time[0..2].parse().ok()?;
+        let m: u32 = time[3..5].parse().ok()?;
+        return Some(h * 60 + m);
     }
     if let Some(p) = plain {
         let parts: Vec<&str> = p.split_whitespace().collect();
@@ -731,6 +795,39 @@ fn parse_time_to_minutes(iso: Option<&str>, plain: Option<&str>) -> Option<u32> 
         }
     }
     None
+}
+
+fn week_offset_for_date(target: NaiveDate, today: NaiveDate) -> i64 {
+    let days_from_mon = today.weekday().num_days_from_monday() as i64;
+    let this_mon = today - Duration::days(days_from_mon);
+    (target - this_mon).num_days().div_euclid(7)
+}
+
+fn next_classroom_day(current: Option<Weekday>) -> Option<Weekday> {
+    match current {
+        None => Some(Weekday::Mon),
+        Some(Weekday::Mon) => Some(Weekday::Tue),
+        Some(Weekday::Tue) => Some(Weekday::Wed),
+        Some(Weekday::Wed) => Some(Weekday::Thu),
+        Some(Weekday::Thu) => Some(Weekday::Fri),
+        Some(Weekday::Fri) => Some(Weekday::Sat),
+        Some(Weekday::Sat) => Some(Weekday::Sun),
+        Some(Weekday::Sun) => None,
+    }
+}
+
+fn exam_date_label<'a>(since: Option<&'a str>, end_date: Option<&'a str>) -> &'a str {
+    since
+        .and_then(|s| s.get(..10))
+        .or_else(|| end_date.filter(|s| !s.is_empty()))
+        .unwrap_or("TBA")
+}
+
+fn exam_time_label(since: Option<&str>, until: Option<&str>) -> String {
+    match (since.and_then(iso_time_slice), until.and_then(iso_time_slice)) {
+        (Some(start), Some(end)) => format!("{start} - {end}"),
+        _ => "TBA".into(),
+    }
 }
 
 // ==============================================================================
@@ -767,7 +864,12 @@ fn start_worker(req_rx: Receiver<WorkerRequest>, res_tx: Sender<WorkerResponse>)
                 WorkerRequest::FetchTimetable { intake, group, week } => {
                     match fetch_timetable_sync(&client, &intake, &group, &week) {
                         Ok(classes) => {
-                            let _ = res_tx.send(WorkerResponse::TimetableLoaded { week, classes });
+                            let _ = res_tx.send(WorkerResponse::TimetableLoaded {
+                                intake,
+                                group,
+                                week,
+                                classes,
+                            });
                         }
                         Err(e) => {
                             let _ = res_tx.send(WorkerResponse::Error(format!("Timetable error: {e}")));
@@ -801,7 +903,6 @@ fn start_worker(req_rx: Receiver<WorkerRequest>, res_tx: Sender<WorkerResponse>)
                                 let intake = intakes.last().cloned().unwrap_or_default();
                                 let _ = res_tx.send(WorkerResponse::QuickLookupProfile {
                                     tp: query,
-                                    intakes,
                                     intake,
                                     group,
                                 });
@@ -814,7 +915,7 @@ fn start_worker(req_rx: Receiver<WorkerRequest>, res_tx: Sender<WorkerResponse>)
                         let intake = query.to_uppercase();
                         match fetch_exams_sync(&client, &intake) {
                             Ok(exams) => {
-                                let _ = res_tx.send(WorkerResponse::ExamsLoaded { intake, exams });
+                                let _ = res_tx.send(WorkerResponse::QuickLookupExams { intake, exams });
                             }
                             Err(e) => {
                                 let _ = res_tx.send(WorkerResponse::Error(format!("Lookup error: {e}")));
@@ -996,7 +1097,7 @@ fn fetch_weekntimetable_sync(client: &reqwest::blocking::Client, force_refresh: 
             if let Some(filename) = path.file_name().and_then(|n| n.to_str()) {
                 if filename.starts_with("weektimetable-") && filename.ends_with(".json") {
                     let current_filename = format!("weektimetable-{week_mon}.json");
-                    if filename != current_filename || force_refresh {
+                    if filename != current_filename {
                         let _ = fs::remove_file(&path);
                     }
                 }
@@ -1118,12 +1219,23 @@ fn ui(f: &mut Frame, app: &mut App) {
         Line::from(vec![Span::styled("[5] ", Style::default().fg(Color::Yellow)), Span::raw("Profile & Intakes")]),
     ];
 
+    let identity_label = if let Some(lookup) = &app.lookup {
+        match &lookup.tp {
+            Some(tp) => format!("Lookup {tp}"),
+            None => format!("Lookup {}", lookup.intake),
+        }
+    } else if app.config.tp.is_empty() {
+        "No TP".to_string()
+    } else {
+        app.active_tp().to_string()
+    };
+
     let header_block = Block::bordered()
         .title(format!(
             " APU Student Portal • {} • {} ({}) ",
-            if app.config.tp.is_empty() { "No TP" } else { &app.config.tp },
-            if app.config.intake.is_empty() { "No Intake" } else { &app.config.intake },
-            &app.config.group
+            identity_label,
+            if app.active_intake().is_empty() { "No Intake" } else { app.active_intake() },
+            app.active_group()
         ))
         .title_alignment(Alignment::Right)
         .border_type(BorderType::Rounded)
@@ -1277,7 +1389,7 @@ fn draw_exams_tab(f: &mut Frame, app: &mut App, area: Rect) {
             .style(Style::default().fg(Color::Yellow))
             .block(
                 Block::bordered()
-                    .title(format!(" Examinations • {} ", app.config.intake))
+                    .title(format!(" Examinations • {} ", app.active_intake()))
                     .border_type(BorderType::Rounded)
                     .border_style(Style::default().fg(Color::Magenta)),
             );
@@ -1292,16 +1404,8 @@ fn draw_exams_tab(f: &mut Frame, app: &mut App, area: Rect) {
         .exams
         .iter()
         .map(|e| {
-            let exam_date = e.since.as_ref().map(|s| &s[..10]).or(e.end_date.as_deref()).unwrap_or("TBA");
-            let time_range = if let (Some(s), Some(u)) = (&e.since, &e.until) {
-                if s.len() >= 16 && u.len() >= 16 {
-                    format!("{} - {}", &s[11..16], &u[11..16])
-                } else {
-                    "TBA".into()
-                }
-            } else {
-                "TBA".into()
-            };
+            let exam_date = exam_date_label(e.since.as_deref(), e.end_date.as_deref());
+            let time_range = exam_time_label(e.since.as_deref(), e.until.as_deref());
 
             let (status_text, style) = if exam_date < today_ymd.as_str() {
                 ("[DONE]", Style::default().fg(Color::DarkGray))
@@ -1343,7 +1447,7 @@ fn draw_exams_tab(f: &mut Frame, app: &mut App, area: Rect) {
     )
     .block(
         Block::bordered()
-            .title(format!(" Examinations • {} ({} Scheduled) ", app.config.intake, app.exams.len()))
+            .title(format!(" Examinations • {} ({} Scheduled) ", app.active_intake(), app.exams.len()))
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(Color::Magenta)),
     )
@@ -1881,7 +1985,8 @@ fn run(terminal: &mut DefaultTerminal, mut app: App, res_rx: Receiver<WorkerResp
 
     loop {
         while let Ok(res) = res_rx.try_recv() {
-            app.loading = false;
+            app.pending_requests = app.pending_requests.saturating_sub(1);
+            app.loading = app.pending_requests > 0;
             match res {
                 WorkerResponse::ProfileLoaded {
                     tp,
@@ -1890,6 +1995,7 @@ fn run(terminal: &mut DefaultTerminal, mut app: App, res_rx: Receiver<WorkerResp
                     group,
                     save,
                 } => {
+                    app.lookup = None;
                     app.config.tp = tp.clone();
                     app.config.intake = selected_intake.clone();
                     app.config.group = group;
@@ -1902,9 +2008,12 @@ fn run(terminal: &mut DefaultTerminal, mut app: App, res_rx: Receiver<WorkerResp
                     app.load_current_timetable();
                     app.load_current_exams();
                 }
-                WorkerResponse::TimetableLoaded { week, classes } => {
+                WorkerResponse::TimetableLoaded { intake, group, week, classes } => {
                     app.status = format!("Loaded {} classes for week {}", classes.len(), week);
-                    app.classes_cache.insert(week, classes.clone());
+                    app.classes_cache.insert(
+                        TimetableKey { intake, group, week },
+                        classes.clone(),
+                    );
                     app.classes = classes;
                     app.timetable_table_state.select(if app.classes.is_empty() { None } else { Some(0) });
                 }
@@ -1918,15 +2027,27 @@ fn run(terminal: &mut DefaultTerminal, mut app: App, res_rx: Receiver<WorkerResp
                     app.all_scheduled_classes = list;
                     app.room_table_state.select(Some(0));
                 }
-                WorkerResponse::QuickLookupProfile { tp, intakes, intake, group } => {
+                WorkerResponse::QuickLookupProfile { tp, intake, group, .. } => {
                     app.status = format!("Lookup complete for {tp}: Intake {intake}");
-                    app.config.intake = intake.clone();
-                    app.config.group = group.clone();
-                    app.config.available_intakes = intakes;
-                    app.sync_intake_selection();
+                    app.lookup = Some(LookupIdentity {
+                        tp: Some(tp),
+                        intake: intake.clone(),
+                        group,
+                    });
                     app.tab = Tab::Timetable;
                     app.load_current_timetable();
                     app.load_current_exams();
+                }
+                WorkerResponse::QuickLookupExams { intake, exams } => {
+                    app.status = format!("Lookup complete for intake {intake}: {} exams", exams.len());
+                    app.lookup = Some(LookupIdentity {
+                        tp: None,
+                        intake,
+                        group: String::new(),
+                    });
+                    app.exams = exams;
+                    app.exams_table_state.select(if app.exams.is_empty() { None } else { Some(0) });
+                    app.tab = Tab::Exams;
                 }
                 WorkerResponse::Error(err) => {
                     app.status = format!("⚠ {err}");
@@ -1976,24 +2097,21 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                     match cb {
                         InputCallback::SetTp => {
                             if !val.is_empty() {
-                                app.loading = true;
+                                app.lookup = None;
                                 app.status = format!("Syncing profile for {}...", val);
-                                let _ = app.req_tx.send(WorkerRequest::FetchProfile { tp: val, save: true });
+                                app.dispatch(WorkerRequest::FetchProfile { tp: val, save: true });
                             }
                         }
                         InputCallback::QuickLookup => {
                             if !val.is_empty() {
-                                app.loading = true;
                                 app.status = format!("Looking up {}...", val);
-                                let _ = app.req_tx.send(WorkerRequest::QuickLookup { query: val });
+                                app.dispatch(WorkerRequest::QuickLookup { query: val });
                             }
                         }
                         InputCallback::ManualDate => {
                             if let Ok(target) = NaiveDate::parse_from_str(&val, "%Y-%m-%d") {
                                 let today = Local::now().date_naive();
-                                let days_from_mon = today.weekday().num_days_from_monday() as i64;
-                                let this_mon = today - Duration::days(days_from_mon);
-                                app.week_offset = (target - this_mon).num_weeks();
+                                app.week_offset = week_offset_for_date(target, today);
                                 app.load_current_timetable();
                             } else {
                                 app.status = "Invalid date format. Expected YYYY-MM-DD.".into();
@@ -2073,8 +2191,12 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                 app.load_current_timetable();
             }
             KeyCode::Char('r') => {
-                let week = app.monday_of_offset().format("%Y-%m-%d").to_string();
-                app.classes_cache.remove(&week);
+                let key = TimetableKey {
+                    intake: app.active_intake().to_string(),
+                    group: app.active_group().to_string(),
+                    week: app.monday_of_offset().format("%Y-%m-%d").to_string(),
+                };
+                app.classes_cache.remove(&key);
                 app.load_current_timetable();
             }
             KeyCode::Char('d') => {
@@ -2139,16 +2261,7 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                 app.room_table_state.select(Some(0));
             }
             KeyCode::Char('d') => {
-                app.classroom_day = match app.classroom_day {
-                    None => Some(Weekday::Mon),
-                    Some(Weekday::Mon) => Some(Weekday::Tue),
-                    Some(Weekday::Tue) => Some(Weekday::Wed),
-                    Some(Weekday::Wed) => Some(Weekday::Thu),
-                    Some(Weekday::Thu) => Some(Weekday::Fri),
-                    Some(Weekday::Fri) => Some(Weekday::Sat),
-                    Some(Weekday::Sat) => None,
-                    Some(Weekday::Sun) => None,
-                };
+                app.classroom_day = next_classroom_day(app.classroom_day);
                 app.room_table_state.select(Some(0));
             }
             KeyCode::Char('/') => {
@@ -2206,6 +2319,7 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
             KeyCode::Enter => {
                 if let Some(selected_idx) = app.intake_list_state.selected() {
                     if let Some(intake) = app.config.available_intakes.get(selected_idx).cloned() {
+                        app.lookup = None;
                         app.config.intake = intake.clone();
                         app.config.save();
                         app.status = format!("Active intake switched to {intake}");
@@ -2232,4 +2346,124 @@ fn main() -> Result<()> {
     let res = run(&mut terminal, app, res_rx);
     ratatui::restore();
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).expect("valid test date")
+    }
+
+    #[test]
+    fn exam_date_label_falls_back_when_since_is_shorter_than_ten_bytes() {
+        let label = exam_date_label(Some("TBA"), Some("2026-12-01"));
+        assert_eq!(label, "2026-12-01");
+    }
+
+    #[test]
+    fn exam_date_label_returns_tba_when_neither_date_is_usable() {
+        assert_eq!(exam_date_label(Some("TBA"), Some("")), "TBA");
+    }
+
+    #[test]
+    fn exam_date_label_extracts_ten_byte_date_from_iso_string() {
+        assert_eq!(exam_date_label(Some("2026-12-01T08:30:00"), None), "2026-12-01");
+    }
+
+    #[test]
+    fn exam_time_label_returns_tba_for_short_or_multibyte_input() {
+        assert_eq!(exam_time_label(Some("TBA"), Some("12:00")), "TBA");
+        assert_eq!(
+            exam_time_label(Some("2026-12-01T😀:30:00"), Some("2026-12-01T10:30:00")),
+            "TBA"
+        );
+    }
+
+    #[test]
+    fn exam_time_label_formats_valid_time_range() {
+        assert_eq!(
+            exam_time_label(Some("2026-12-01T08:30:00"), Some("2026-12-01T10:30:00")),
+            "08:30 - 10:30"
+        );
+    }
+
+    #[test]
+    fn parse_time_to_minutes_accepts_iso_and_plain_times() {
+        assert_eq!(parse_time_to_minutes(Some("2026-12-01T08:30:00"), None), Some(510));
+        assert_eq!(parse_time_to_minutes(None, Some("02:30 PM")), Some(870));
+        assert_eq!(parse_time_to_minutes(None, Some("12:00 AM")), Some(0));
+    }
+
+    #[test]
+    fn parse_time_to_minutes_returns_none_for_short_or_multibyte_iso() {
+        assert_eq!(parse_time_to_minutes(Some("TBA"), None), None);
+        assert_eq!(parse_time_to_minutes(Some("2026-12-01T😀:30:00"), None), None);
+    }
+
+    #[test]
+    fn week_offset_for_date_floors_instead_of_truncating_toward_zero() {
+        let today = date(2026, 11, 23);
+        assert_eq!(week_offset_for_date(date(2026, 11, 22), today), -1);
+        assert_eq!(week_offset_for_date(date(2026, 11, 25), today), 0);
+        assert_eq!(week_offset_for_date(date(2026, 11, 30), today), 1);
+    }
+
+    #[test]
+    fn timetable_key_separates_intake_group_and_week() {
+        let base = TimetableKey {
+            intake: "UCFF2511CT".into(),
+            group: "G1".into(),
+            week: "2026-11-23".into(),
+        };
+        let other_intake = TimetableKey { intake: "UCFF2512CT".into(), ..base.clone() };
+        let other_group = TimetableKey { group: "G2".into(), ..base.clone() };
+        let other_week = TimetableKey { week: "2026-11-30".into(), ..base.clone() };
+
+        assert_ne!(base, other_intake);
+        assert_ne!(base, other_group);
+        assert_ne!(base, other_week);
+    }
+
+    #[test]
+    fn next_classroom_day_includes_sunday_before_wrapping() {
+        assert_eq!(next_classroom_day(None), Some(Weekday::Mon));
+        assert_eq!(next_classroom_day(Some(Weekday::Sat)), Some(Weekday::Sun));
+        assert_eq!(next_classroom_day(Some(Weekday::Sun)), None);
+    }
+
+    #[test]
+    fn room_search_matches_accepts_normalized_and_shorthand_codes() {
+        assert!(room_search_matches("E-05-01", "E0501"));
+        assert!(room_search_matches("E-05-01", "E-5-1"));
+        assert!(room_search_matches("E-05-01", ""));
+        assert!(!room_search_matches("E-05-01", "AUD"));
+    }
+
+    #[test]
+    fn block_filter_matches_expected_room_prefixes() {
+        assert!(BlockFilter::BlockE.matches("E-05-01"));
+        assert!(BlockFilter::Auditorium.matches("AUDITORIUM"));
+        assert!(BlockFilter::Labs.matches("Tech Lab"));
+        assert!(!BlockFilter::BlockA.matches("E-05-01"));
+    }
+
+    #[test]
+    fn parse_timetable_html_skips_header_and_extracts_rows() {
+        let html = concat!(
+            "<table>",
+            "<tr><td>DATE</td><td>TIME</td><td>ROOM</td><td>LOC</td><td>MODULE</td><td>LECTURER</td></tr>",
+            "<tr><td>Mon 23 Nov</td><td>08:30 AM</td><td><b>E-05-01</b></td>",
+            "<td>Block E</td><td>CS101</td><td>Ali &amp; Abu</td></tr>",
+            "</table>",
+        );
+
+        let rows = parse_timetable_html(html);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].room, "E-05-01");
+        assert_eq!(rows[0].lecturer, "Ali & Abu");
+        assert_eq!(rows[0].weekday, "Mon");
+    }
 }
