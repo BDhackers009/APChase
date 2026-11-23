@@ -2411,6 +2411,22 @@ mod tests {
     }
 
     #[test]
+    fn lookup_identity_overrides_profile_identity_for_data_views() {
+        let (tx, _rx) = mpsc::channel();
+        let mut app = App::new(tx);
+
+        app.lookup = Some(LookupIdentity {
+            tp: Some("TP999999".into()),
+            intake: "INTLOOK".into(),
+            group: "G9".into(),
+        });
+
+        assert_eq!(app.active_intake(), "INTLOOK");
+        assert_eq!(app.active_group(), "G9");
+        assert_eq!(app.active_tp(), "TP999999");
+    }
+
+    #[test]
     fn timetable_key_separates_intake_group_and_week() {
         let base = TimetableKey {
             intake: "UCFF2511CT".into(),
