@@ -1,4 +1,8 @@
-use crate::error::Result;
+use crate::{
+    cache::{is_stale, CacheStore, ExamSnapshot, TimetableSnapshot},
+    daily::ApuClock,
+    error::Result,
+};
 use anyhow::Context;
 use apu_core::config::atomic_write;
 use chrono::{Datelike, Duration, FixedOffset, NaiveDate, Utc};
@@ -15,8 +19,10 @@ const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleW
 const APSPACE_ORIGIN: &str = "https://apspace.apu.edu.my";
 const APSPACE_REFERER: &str = "https://apspace.apu.edu.my/";
 const CAMPUS_URL: &str = "https://s3-ap-southeast-1.amazonaws.com/open-ws/weektimetable";
+const TIMETABLE_ENDPOINT: &str = "https://api.apiit.edu.my/timetable-print/index.php";
+const EXAMS_ENDPOINT: &str = "https://api.apiit.edu.my/examination";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClassRow {
     pub date: String,
     pub time: String,
@@ -27,7 +33,7 @@ pub struct ClassRow {
     pub weekday: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Exam {
     #[serde(default, rename = "endDate")]
     pub end_date: Option<String>,
@@ -106,6 +112,8 @@ impl Default for RetryPolicy {
 pub struct PortalClient {
     client: Client,
     retry_policy: RetryPolicy,
+    timetable_endpoint: String,
+    exams_endpoint: String,
 }
 
 impl PortalClient {
@@ -114,10 +122,24 @@ impl PortalClient {
             .timeout(StdDuration::from_secs(15))
             .build()
             .context("build APU portal HTTP client")?;
-        Ok(Self {
+        Ok(Self::with_endpoints(
+            client,
+            TIMETABLE_ENDPOINT,
+            EXAMS_ENDPOINT,
+        ))
+    }
+
+    pub(crate) fn with_endpoints(
+        client: Client,
+        timetable_endpoint: impl Into<String>,
+        exams_endpoint: impl Into<String>,
+    ) -> Self {
+        Self {
             client,
             retry_policy: RetryPolicy::default(),
-        })
+            timetable_endpoint: timetable_endpoint.into(),
+            exams_endpoint: exams_endpoint.into(),
+        }
     }
 
     pub fn profile(&self, tp: &str) -> Result<ProfileData> {
@@ -143,7 +165,8 @@ impl PortalClient {
 
     pub fn timetable(&self, intake: &str, group: &str, week: &str) -> Result<Vec<ClassRow>> {
         let url = format!(
-            "https://api.apiit.edu.my/timetable-print/index.php?Week={week}&Intake={intake}&Intake_Group={group}&print_request=print_tt"
+            "{}?Week={week}&Intake={intake}&Intake_Group={group}&print_request=print_tt",
+            self.timetable_endpoint
         );
         let response = get_with_retry(&self.client, &url, &portal_headers(), &self.retry_policy)?;
         let html = response
@@ -154,13 +177,91 @@ impl PortalClient {
         parse_timetable_html(&html)
     }
 
+    /// Reads the durable timetable snapshot without contacting the portal.
+    /// Missing, corrupt, or unsupported snapshots return `None`.
+    pub fn cached_timetable(
+        &self,
+        cache: &CacheStore,
+        intake: &str,
+        group: &str,
+        week: &str,
+    ) -> Result<Option<TimetableSnapshot>> {
+        let path = cache.timetable_path(intake, group, week);
+        let Some(stored) = cache.read(&path)? else {
+            return Ok(None);
+        };
+        Ok(Some(TimetableSnapshot {
+            classes: stored.data,
+            refreshed_at: stored.fetched_at,
+            from_cache: true,
+            stale: is_stale(stored.fetched_at, ApuClock::now()),
+        }))
+    }
+
+    /// Fetches and atomically replaces the durable timetable snapshot.
+    /// Fetch or parse failure leaves the existing snapshot untouched.
+    pub fn refresh_timetable(
+        &self,
+        cache: &CacheStore,
+        intake: &str,
+        group: &str,
+        week: &str,
+    ) -> Result<TimetableSnapshot> {
+        let classes = self
+            .timetable(intake, group, week)
+            .map_err(|_| anyhow::anyhow!("refresh APU timetable failed"))?;
+        let refreshed_at = ApuClock::now();
+        cache.write(
+            &cache.timetable_path(intake, group, week),
+            refreshed_at,
+            &classes,
+        )?;
+        Ok(TimetableSnapshot {
+            classes,
+            refreshed_at,
+            from_cache: false,
+            stale: false,
+        })
+    }
+
     pub fn exams(&self, intake: &str) -> Result<Vec<Exam>> {
-        let url = format!("https://api.apiit.edu.my/examination/{intake}");
+        let url = format!("{}/{intake}", self.exams_endpoint);
         let mut headers = portal_headers();
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
         let exams: Vec<Exam> =
             get_json_with_retry(&self.client, &url, &headers, &self.retry_policy)?;
         Ok(exams)
+    }
+
+    /// Reads the durable exam snapshot without contacting the portal.
+    /// Missing, corrupt, or unsupported snapshots return `None`.
+    pub fn cached_exams(&self, cache: &CacheStore, intake: &str) -> Result<Option<ExamSnapshot>> {
+        let path = cache.exams_path(intake);
+        let Some(stored) = cache.read(&path)? else {
+            return Ok(None);
+        };
+        Ok(Some(ExamSnapshot {
+            exams: stored.data,
+            refreshed_at: stored.fetched_at,
+            from_cache: true,
+            stale: is_stale(stored.fetched_at, ApuClock::now()),
+        }))
+    }
+
+    /// Fetches and atomically replaces the durable exam snapshot.
+    /// Fetch or parse failure leaves the existing snapshot untouched.
+    pub fn refresh_exams(&self, cache: &CacheStore, intake: &str) -> Result<ExamSnapshot> {
+        let exams = self
+            .exams(intake)
+            .map_err(|_| anyhow::anyhow!("refresh APU exams failed"))?;
+        let refreshed_at = ApuClock::now();
+        cache.write(&cache.exams_path(intake), refreshed_at, &exams)?;
+        Ok(ExamSnapshot {
+            exams,
+            refreshed_at,
+            from_cache: false,
+            stale: false,
+        })
     }
 
     pub fn campus_schedule(&self, force_refresh: bool) -> Result<CampusFetchResult> {
