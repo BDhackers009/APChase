@@ -1,5 +1,6 @@
-use crate::config::atomic_write;
-use anyhow::{Context, Result};
+use crate::error::Result;
+use anyhow::Context;
+use apu_core::config::atomic_write;
 use chrono::{Datelike, Duration, FixedOffset, NaiveDate, Utc};
 use reqwest::{
     blocking::{Client, Response},
@@ -16,81 +17,81 @@ const APSPACE_REFERER: &str = "https://apspace.apu.edu.my/";
 const CAMPUS_URL: &str = "https://s3-ap-southeast-1.amazonaws.com/open-ws/weektimetable";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ClassRow {
-    pub(crate) date: String,
-    pub(crate) time: String,
-    pub(crate) room: String,
-    pub(crate) loc: String,
-    pub(crate) module: String,
-    pub(crate) lecturer: String,
-    pub(crate) weekday: String,
+pub struct ClassRow {
+    pub date: String,
+    pub time: String,
+    pub room: String,
+    pub loc: String,
+    pub module: String,
+    pub lecturer: String,
+    pub weekday: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Exam {
+pub struct Exam {
     #[serde(default, rename = "endDate")]
-    pub(crate) end_date: Option<String>,
+    pub end_date: Option<String>,
     #[serde(default)]
-    pub(crate) since: Option<String>,
+    pub since: Option<String>,
     #[serde(default)]
-    pub(crate) until: Option<String>,
+    pub until: Option<String>,
     #[serde(default)]
-    pub(crate) module: Option<String>,
+    pub module: Option<String>,
     #[serde(default, rename = "subjectDescription")]
-    pub(crate) subject: Option<String>,
+    pub subject: Option<String>,
     #[serde(default)]
-    pub(crate) venue: Option<String>,
+    pub venue: Option<String>,
     #[serde(default, rename = "resultDate")]
-    pub(crate) result_date: Option<String>,
+    pub result_date: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct ScheduledClass {
+pub struct ScheduledClass {
     #[serde(default, rename = "INTAKE")]
-    pub(crate) intake: Option<String>,
+    pub intake: Option<String>,
     #[serde(default, rename = "MODID")]
-    pub(crate) modid: Option<String>,
+    pub modid: Option<String>,
     #[serde(default, rename = "MODULE_NAME")]
-    pub(crate) module_name: Option<String>,
+    pub module_name: Option<String>,
     #[serde(default, rename = "DAY")]
-    pub(crate) day: Option<String>,
+    pub day: Option<String>,
     #[serde(default, rename = "LOCATION")]
-    pub(crate) location: Option<String>,
+    pub location: Option<String>,
     #[serde(default, rename = "ROOM")]
-    pub(crate) room: Option<String>,
+    pub room: Option<String>,
     #[serde(default, rename = "LECTURER", alias = "NAME")]
-    pub(crate) lecturer: Option<String>,
+    pub lecturer: Option<String>,
     #[serde(default, rename = "TIME_FROM")]
-    pub(crate) time_from: Option<String>,
+    pub time_from: Option<String>,
     #[serde(default, rename = "TIME_TO")]
-    pub(crate) time_to: Option<String>,
+    pub time_to: Option<String>,
     #[serde(default, rename = "TIME_FROM_ISO")]
-    pub(crate) time_from_iso: Option<String>,
+    pub time_from_iso: Option<String>,
     #[serde(default, rename = "TIME_TO_ISO")]
-    pub(crate) time_to_iso: Option<String>,
+    pub time_to_iso: Option<String>,
 }
 
 #[derive(Debug)]
-pub(crate) struct ProfileData {
-    pub(crate) intakes: Vec<String>,
-    pub(crate) group: String,
+pub struct ProfileData {
+    pub intakes: Vec<String>,
+    pub group: String,
 }
 
 #[derive(Debug)]
-pub(crate) struct CampusFetchResult {
-    pub(crate) classes: Vec<ScheduledClass>,
-    pub(crate) etag: Option<String>,
-    pub(crate) last_modified: Option<String>,
-    pub(crate) from_cache: bool,
-    pub(crate) cache_error: Option<String>,
+pub struct CampusFetchResult {
+    pub classes: Vec<ScheduledClass>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    pub from_cache: bool,
+    pub cache_error: Option<String>,
 }
 
 const MAX_RETRY_AFTER: StdDuration = StdDuration::from_secs(5);
 
 #[derive(Clone, Debug)]
-pub(crate) struct RetryPolicy {
-    pub(crate) max_retries: u32,
-    pub(crate) base_delay: StdDuration,
+pub struct RetryPolicy {
+    pub max_retries: u32,
+    pub base_delay: StdDuration,
 }
 
 impl Default for RetryPolicy {
@@ -102,13 +103,13 @@ impl Default for RetryPolicy {
     }
 }
 
-pub(crate) struct PortalClient {
+pub struct PortalClient {
     client: Client,
     retry_policy: RetryPolicy,
 }
 
 impl PortalClient {
-    pub(crate) fn new() -> Result<Self> {
+    pub fn new() -> Result<Self> {
         let client = Client::builder()
             .timeout(StdDuration::from_secs(15))
             .build()
@@ -119,7 +120,7 @@ impl PortalClient {
         })
     }
 
-    pub(crate) fn profile(&self, tp: &str) -> Result<ProfileData> {
+    pub fn profile(&self, tp: &str) -> Result<ProfileData> {
         let url = format!(
             "https://s3-ap-southeast-1.amazonaws.com/apspace-user-settings-sync/{}",
             tp.to_lowercase()
@@ -140,7 +141,7 @@ impl PortalClient {
         Ok(ProfileData { intakes, group })
     }
 
-    pub(crate) fn timetable(&self, intake: &str, group: &str, week: &str) -> Result<Vec<ClassRow>> {
+    pub fn timetable(&self, intake: &str, group: &str, week: &str) -> Result<Vec<ClassRow>> {
         let url = format!(
             "https://api.apiit.edu.my/timetable-print/index.php?Week={week}&Intake={intake}&Intake_Group={group}&print_request=print_tt"
         );
@@ -153,7 +154,7 @@ impl PortalClient {
         parse_timetable_html(&html)
     }
 
-    pub(crate) fn exams(&self, intake: &str) -> Result<Vec<Exam>> {
+    pub fn exams(&self, intake: &str) -> Result<Vec<Exam>> {
         let url = format!("https://api.apiit.edu.my/examination/{intake}");
         let mut headers = portal_headers();
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
@@ -162,7 +163,7 @@ impl PortalClient {
         Ok(exams)
     }
 
-    pub(crate) fn campus_schedule(&self, force_refresh: bool) -> Result<CampusFetchResult> {
+    pub fn campus_schedule(&self, force_refresh: bool) -> Result<CampusFetchResult> {
         let cache_dir = dirs::cache_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("apu-tui");
@@ -375,7 +376,7 @@ struct IntakeGroup {
     data: Option<String>,
 }
 
-pub(crate) fn parse_timetable_html(html: &str) -> Result<Vec<ClassRow>> {
+pub fn parse_timetable_html(html: &str) -> Result<Vec<ClassRow>> {
     let lowercase = html.to_ascii_lowercase();
     if !lowercase.contains("<table") {
         anyhow::bail!("APU timetable response did not contain a table");

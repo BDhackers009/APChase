@@ -1,4 +1,5 @@
-use anyhow::{Context, Result};
+use crate::error::Result;
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
@@ -10,34 +11,39 @@ use std::{
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Default, Clone, Serialize, Deserialize)]
-pub(crate) struct Config {
-    pub(crate) tp: String,
-    pub(crate) intake: String,
-    pub(crate) group: String,
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Config {
+    pub tp: String,
+    pub intake: String,
+    pub group: String,
     #[serde(default)]
-    pub(crate) available_intakes: Vec<String>,
+    pub available_intakes: Vec<String>,
 }
 
-impl Config {
-    pub(crate) fn path() -> PathBuf {
-        dirs::home_dir().unwrap_or_default().join(".apu_tui.json")
+#[derive(Clone, Debug)]
+pub struct ConfigStore {
+    path: PathBuf,
+}
+
+impl ConfigStore {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
     }
 
-    pub(crate) fn load() -> Self {
-        fs::read_to_string(Self::path())
+    pub fn load(&self) -> Config {
+        fs::read_to_string(&self.path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default()
     }
 
-    pub(crate) fn save(&self) -> Result<()> {
-        let bytes = serde_json::to_vec_pretty(self).context("serialize APU TUI configuration")?;
-        atomic_write(&Self::path(), &bytes).context("save APU TUI configuration")
+    pub fn save(&self, config: &Config) -> Result<()> {
+        let bytes = serde_json::to_vec_pretty(config).context("serialize APU TUI configuration")?;
+        atomic_write(&self.path, &bytes).context("save APU TUI configuration")
     }
 }
 
-pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -83,7 +89,7 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::atomic_write;
+    use super::{atomic_write, ConfigStore};
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -108,6 +114,21 @@ mod tests {
             .expect("collect test directory entries");
         assert_eq!(entries.len(), 1, "atomic write must not leave temp files");
         assert_eq!(fs::read(path).expect("read final file"), expected);
+    }
+
+    #[test]
+    fn config_store_loads_from_explicit_path() {
+        let dir = test_dir();
+        fs::create_dir_all(&dir).expect("create test directory");
+        let path = dir.join("config.json");
+        fs::write(&path, r#"{"tp":"TPTEST","intake":"INTAKE-A","group":"G1"}"#)
+            .expect("write test config");
+
+        let config = ConfigStore::new(path).load();
+
+        assert_eq!(config.tp, "TPTEST");
+        assert_eq!(config.intake, "INTAKE-A");
+        fs::remove_dir_all(dir).expect("remove test directory");
     }
 
     #[test]

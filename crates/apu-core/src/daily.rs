@@ -1,14 +1,14 @@
-use crate::portal::{ClassRow, Exam};
+use apu_core::portal::{ClassRow, Exam};
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveTime, TimeZone};
 
-pub(crate) struct ApuClock;
+pub struct ApuClock;
 
 impl ApuClock {
-    pub(crate) fn offset() -> FixedOffset {
+    pub fn offset() -> FixedOffset {
         FixedOffset::east_opt(8 * 3600).expect("UTC+8 is a valid fixed offset")
     }
 
-    pub(crate) fn now() -> DateTime<FixedOffset> {
+    pub fn now() -> DateTime<FixedOffset> {
         chrono::Utc::now().with_timezone(&Self::offset())
     }
 
@@ -21,41 +21,41 @@ impl ApuClock {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ClassEvent {
-    pub(crate) start: DateTime<FixedOffset>,
-    pub(crate) end: DateTime<FixedOffset>,
-    pub(crate) room: String,
-    pub(crate) module: String,
-    pub(crate) lecturer: String,
+pub struct ClassEvent {
+    pub start: DateTime<FixedOffset>,
+    pub end: DateTime<FixedOffset>,
+    pub room: String,
+    pub module: String,
+    pub lecturer: String,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ExamEvent {
-    pub(crate) starts_at: DateTime<FixedOffset>,
-    pub(crate) date_only: bool,
-    pub(crate) time_label: String,
-    pub(crate) module: String,
-    pub(crate) subject: String,
-    pub(crate) venue: String,
+pub struct ExamEvent {
+    pub starts_at: DateTime<FixedOffset>,
+    pub date_only: bool,
+    pub time_label: String,
+    pub module: String,
+    pub subject: String,
+    pub venue: String,
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Freshness {
-    pub(crate) timetable: Option<DateTime<FixedOffset>>,
-    pub(crate) exams: Option<DateTime<FixedOffset>>,
+pub struct Freshness {
+    pub timetable: Option<DateTime<FixedOffset>>,
+    pub exams: Option<DateTime<FixedOffset>>,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct DailySnapshot {
-    pub(crate) next_class: Option<ClassEvent>,
-    pub(crate) today_classes: Vec<ClassEvent>,
-    pub(crate) next_exam: Option<ExamEvent>,
-    pub(crate) unknown_exams: usize,
-    pub(crate) timetable_age: Option<Duration>,
-    pub(crate) exam_age: Option<Duration>,
+pub struct DailySnapshot {
+    pub next_class: Option<ClassEvent>,
+    pub today_classes: Vec<ClassEvent>,
+    pub next_exam: Option<ExamEvent>,
+    pub unknown_exams: usize,
+    pub timetable_age: Option<Duration>,
+    pub exam_age: Option<Duration>,
 }
 
-pub(crate) fn build_daily_snapshot(
+pub fn build_daily_snapshot(
     classes: &[ClassRow],
     exams: &[Exam],
     week: NaiveDate,
@@ -151,7 +151,7 @@ fn weekday_offset(value: &str) -> Option<i64> {
     }
 }
 
-pub(crate) fn parse_exam(exam: &Exam) -> Option<ExamEvent> {
+pub fn parse_exam(exam: &Exam) -> Option<ExamEvent> {
     let since = exam
         .since
         .as_deref()
@@ -189,7 +189,7 @@ pub(crate) fn parse_exam(exam: &Exam) -> Option<ExamEvent> {
 #[cfg(test)]
 mod tests {
     use super::{build_daily_snapshot, parse_exam, ApuClock, Freshness};
-    use crate::portal::{ClassRow, Exam};
+    use apu_core::portal::{ClassRow, Exam};
     use chrono::{FixedOffset, NaiveDate, TimeZone, Timelike};
 
     fn apu_time(hour: u32, minute: u32) -> chrono::DateTime<FixedOffset> {

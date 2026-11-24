@@ -1,15 +1,15 @@
-use crate::portal::ScheduledClass;
+use apu_core::portal::ScheduledClass;
 use chrono::Weekday;
 use std::{collections::HashMap, error::Error, fmt};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Interval {
-    pub(crate) start_minute: u32,
-    pub(crate) end_minute: u32,
+pub struct Interval {
+    pub start_minute: u32,
+    pub end_minute: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum TimeParseError {
+pub enum TimeParseError {
     InvalidStart,
     InvalidEnd,
     Reversed,
@@ -27,7 +27,7 @@ impl fmt::Display for TimeParseError {
 
 impl Error for TimeParseError {}
 
-pub(crate) fn parse_interval(
+pub fn parse_interval(
     start_iso: Option<&str>,
     start_plain: Option<&str>,
     end_iso: Option<&str>,
@@ -45,7 +45,7 @@ pub(crate) fn parse_interval(
     })
 }
 
-pub(crate) fn iso_time_slice(value: &str) -> Option<&str> {
+pub fn iso_time_slice(value: &str) -> Option<&str> {
     let slice = value.get(11..16)?;
     let bytes = slice.as_bytes();
     if bytes.len() == 5
@@ -61,7 +61,7 @@ pub(crate) fn iso_time_slice(value: &str) -> Option<&str> {
     }
 }
 
-pub(crate) fn parse_time_to_minutes(iso: Option<&str>, plain: Option<&str>) -> Option<u32> {
+pub fn parse_time_to_minutes(iso: Option<&str>, plain: Option<&str>) -> Option<u32> {
     if let Some(time) = iso.and_then(iso_time_slice) {
         if let Some(minutes) = parse_hh_mm(time) {
             return Some(minutes);
@@ -109,15 +109,15 @@ fn validate_time(hour: u32, minute: u32) -> Option<u32> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RoomDayClass {
-    pub(crate) start_min: u32,
-    pub(crate) end_min: u32,
-    pub(crate) module: String,
-    pub(crate) lecturer: String,
+pub struct RoomDayClass {
+    pub start_min: u32,
+    pub end_min: u32,
+    pub module: String,
+    pub lecturer: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum RoomStatus {
+pub enum RoomStatus {
     VacantAllDay,
     VacantNow {
         until_min: u32,
@@ -132,14 +132,14 @@ pub(crate) enum RoomStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RoomAvailability {
-    pub(crate) room: String,
-    pub(crate) status: RoomStatus,
-    pub(crate) classes: Vec<RoomDayClass>,
+pub struct RoomAvailability {
+    pub room: String,
+    pub status: RoomStatus,
+    pub classes: Vec<RoomDayClass>,
 }
 
 #[derive(PartialEq, Eq, Clone, Copy, Debug, Hash)]
-pub(crate) enum BlockFilter {
+pub enum BlockFilter {
     All,
     BlockA,
     BlockB,
@@ -152,7 +152,7 @@ pub(crate) enum BlockFilter {
 }
 
 impl BlockFilter {
-    pub(crate) fn name(&self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             Self::All => "All Blocks",
             Self::BlockA => "Block A",
@@ -166,7 +166,7 @@ impl BlockFilter {
         }
     }
 
-    pub(crate) fn next(&self) -> Self {
+    pub fn next(&self) -> Self {
         match self {
             Self::All => Self::BlockA,
             Self::BlockA => Self::BlockB,
@@ -180,7 +180,7 @@ impl BlockFilter {
         }
     }
 
-    pub(crate) fn matches(&self, room: &str) -> bool {
+    pub fn matches(&self, room: &str) -> bool {
         let room = room.to_uppercase();
         match self {
             Self::All => true,
@@ -199,7 +199,7 @@ impl BlockFilter {
 }
 
 #[derive(PartialEq, Eq, Clone, Copy, Debug, Hash)]
-pub(crate) enum DurationFilter {
+pub enum DurationFilter {
     All,
     Min1Hour,
     Min2Hours,
@@ -208,7 +208,7 @@ pub(crate) enum DurationFilter {
 }
 
 impl DurationFilter {
-    pub(crate) fn name(&self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             Self::All => "Any Duration",
             Self::Min1Hour => "≥ 1 Hour Free",
@@ -218,7 +218,7 @@ impl DurationFilter {
         }
     }
 
-    pub(crate) fn next(&self) -> Self {
+    pub fn next(&self) -> Self {
         match self {
             Self::All => Self::Min1Hour,
             Self::Min1Hour => Self::Min2Hours,
@@ -229,7 +229,7 @@ impl DurationFilter {
     }
 }
 
-pub(crate) fn room_search_matches(room: &str, query: &str) -> bool {
+pub fn room_search_matches(room: &str, query: &str) -> bool {
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return true;
@@ -271,7 +271,7 @@ pub(crate) fn room_search_matches(room: &str, query: &str) -> bool {
         })
 }
 
-pub(crate) fn next_classroom_day(current: Option<Weekday>) -> Option<Weekday> {
+pub fn next_classroom_day(current: Option<Weekday>) -> Option<Weekday> {
     match current {
         None => Some(Weekday::Mon),
         Some(Weekday::Mon) => Some(Weekday::Tue),
@@ -304,7 +304,7 @@ struct AvailabilityKey {
     query: String,
 }
 
-pub(crate) struct CampusIndex {
+pub struct CampusIndex {
     rooms: HashMap<String, RoomSchedule>,
     cache_key: Option<AvailabilityKey>,
     cached: Vec<RoomAvailability>,
@@ -312,7 +312,7 @@ pub(crate) struct CampusIndex {
 }
 
 impl CampusIndex {
-    pub(crate) fn build(records: &[ScheduledClass]) -> Self {
+    pub fn build(records: &[ScheduledClass]) -> Self {
         let mut rooms: HashMap<String, RoomSchedule> = HashMap::new();
         for record in records {
             let Some(room) = record
@@ -373,7 +373,7 @@ impl CampusIndex {
         }
     }
 
-    pub(crate) fn availabilities(
+    pub fn availabilities(
         &mut self,
         day: Weekday,
         now_minute: u32,
@@ -432,7 +432,7 @@ impl CampusIndex {
     }
 
     #[cfg(test)]
-    pub(crate) fn recomputations(&self) -> usize {
+    pub fn recomputations(&self) -> usize {
         self.recomputations
     }
 }
@@ -507,7 +507,7 @@ fn parse_weekday(value: &str) -> Option<Weekday> {
 #[cfg(test)]
 mod tests {
     use super::{parse_interval, BlockFilter, CampusIndex, DurationFilter, RoomStatus};
-    use crate::portal::ScheduledClass;
+    use apu_core::portal::ScheduledClass;
     use chrono::Weekday;
 
     fn scheduled(

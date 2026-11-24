@@ -1,20 +1,17 @@
-mod campus;
-mod config;
-mod daily;
-mod portal;
-
 #[cfg(test)]
-use campus::iso_time_slice;
+use apu_core::campus::iso_time_slice;
 
 use anyhow::Result;
-use campus::{
-    next_classroom_day, BlockFilter, CampusIndex, DurationFilter, RoomAvailability, RoomStatus,
+use apu_core::{
+    campus::{
+        next_classroom_day, BlockFilter, CampusIndex, DurationFilter, RoomAvailability, RoomStatus,
+    },
+    config::{Config, ConfigStore},
+    daily::{build_daily_snapshot, parse_exam, ApuClock, DailySnapshot, ExamEvent, Freshness},
+    portal::{CampusFetchResult, ClassRow, Exam, PortalClient, ScheduledClass},
 };
 use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Timelike, Weekday};
-use config::Config;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
-use daily::{build_daily_snapshot, parse_exam, ApuClock, DailySnapshot, Freshness};
-use portal::{CampusFetchResult, ClassRow, Exam, PortalClient, ScheduledClass};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -152,6 +149,7 @@ struct LookupIdentity {
 struct App {
     tab: Tab,
     config: Config,
+    config_store: ConfigStore,
     lookup: Option<LookupIdentity>,
     classes: Vec<ClassRow>,
     classes_cache: HashMap<TimetableKey, CachedTimetable>,
@@ -216,8 +214,10 @@ enum InputCallback {
 
 impl App {
     fn new(req_tx: Sender<WorkerRequest>) -> Self {
-        let config = Config::load();
-        let mut app = Self::from_config(req_tx, config);
+        let config_store =
+            ConfigStore::new(dirs::home_dir().unwrap_or_default().join(".apu_tui.json"));
+        let config = config_store.load();
+        let mut app = Self::from_config(req_tx, config_store, config);
         if !app.config.intake.is_empty() {
             app.load_current_timetable();
             app.load_current_exams();
@@ -226,7 +226,11 @@ impl App {
         app
     }
 
-    fn from_config(req_tx: Sender<WorkerRequest>, config: Config) -> Self {
+    fn from_config(
+        req_tx: Sender<WorkerRequest>,
+        config_store: ConfigStore,
+        config: Config,
+    ) -> Self {
         let status = if config.tp.is_empty() {
             "No saved profile. Switch to [5] Profile to configure.".into()
         } else {
@@ -239,6 +243,7 @@ impl App {
                 Tab::Today
             },
             config,
+            config_store,
             lookup: None,
             classes: vec![],
             classes_cache: HashMap::new(),
@@ -574,7 +579,11 @@ impl App {
                 self.config.intake = selected_intake.clone();
                 self.config.group = group;
                 self.config.available_intakes = intakes;
-                let save_result = if save { Some(self.config.save()) } else { None };
+                let save_result = if save {
+                    Some(self.config_store.save(&self.config))
+                } else {
+                    None
+                };
                 self.desired_profile_key = None;
                 self.latest_profile_request = None;
                 self.sync_intake_selection();
@@ -1378,7 +1387,7 @@ fn draw_exams_tab(f: &mut Frame, app: &mut App, area: Rect) {
     }
 
     let today = ApuClock::now().date_naive();
-    let mut parsed: Vec<(daily::ExamEvent, &Exam)> = app
+    let mut parsed: Vec<(ExamEvent, &Exam)> = app
         .exams
         .iter()
         .filter_map(|exam| parse_exam(exam).map(|event| (event, exam)))
@@ -2466,7 +2475,7 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                         app.desired_lookup_key = None;
                         app.latest_lookup_request = None;
                         app.config.intake = intake.clone();
-                        let save_result = app.config.save();
+                        let save_result = app.config_store.save(&app.config);
                         app.load_current_timetable();
                         app.load_current_exams();
                         app.status = match save_result {
@@ -2513,14 +2522,19 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use campus::{next_classroom_day, parse_time_to_minutes, room_search_matches};
+    use apu_core::campus::{next_classroom_day, parse_time_to_minutes, room_search_matches};
+    use apu_core::portal::parse_timetable_html;
     use chrono::TimeZone;
-    use portal::parse_timetable_html;
+
+    fn test_config_store() -> ConfigStore {
+        ConfigStore::new(std::env::temp_dir().join("apu-tui-test-config.json"))
+    }
 
     fn test_app() -> (App, Receiver<WorkerRequest>) {
         let (tx, rx) = mpsc::channel();
         let app = App::from_config(
             tx,
+            test_config_store(),
             Config {
                 tp: "TPTEST".into(),
                 intake: "INTAKE-A".into(),
@@ -2576,7 +2590,7 @@ mod tests {
 
     fn render_today_snapshot(
         app: &mut App,
-        snapshot: &daily::DailySnapshot,
+        snapshot: &DailySnapshot,
         now: chrono::DateTime<chrono::FixedOffset>,
         width: u16,
         height: u16,
@@ -2627,11 +2641,11 @@ mod tests {
             .with_ymd_and_hms(2026, 11, 23, 8, 0, 0)
             .single()
             .expect("valid APU time");
-        let freshness = daily::Freshness {
+        let freshness = Freshness {
             timetable: Some(now - chrono::Duration::minutes(5)),
             exams: Some(now - chrono::Duration::minutes(12)),
         };
-        let snapshot = daily::build_daily_snapshot(&app.classes, &app.exams, week, now, freshness);
+        let snapshot = build_daily_snapshot(&app.classes, &app.exams, week, now, freshness);
 
         let output = render_today_snapshot(&mut app, &snapshot, now, 120, 40);
 
@@ -2958,7 +2972,7 @@ mod tests {
     #[test]
     fn lookup_identity_overrides_profile_identity_for_data_views() {
         let (tx, _rx) = mpsc::channel();
-        let mut app = App::from_config(tx, Config::default());
+        let mut app = App::from_config(tx, test_config_store(), Config::default());
 
         app.lookup = Some(LookupIdentity {
             tp: Some("TP999999".into()),

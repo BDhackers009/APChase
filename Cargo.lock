@@ -48,18 +48,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "apu-tui"
+name = "apu-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "crossterm",
  "dirs",
  "flate2",
- "ratatui",
  "reqwest",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "apu-tui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "apu-core",
+ "chrono",
+ "crossterm",
+ "dirs",
+ "ratatui",
 ]
 
 [[package]]
