@@ -30,11 +30,20 @@ impl ConfigStore {
         Self { path: path.into() }
     }
 
+    pub fn load_result(&self) -> Result<Config> {
+        let text = match fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Config::default());
+            }
+            Err(_) => anyhow::bail!("read APU TUI configuration failed"),
+        };
+        serde_json::from_str(&text)
+            .map_err(|_| anyhow::anyhow!("parse APU TUI configuration failed"))
+    }
+
     pub fn load(&self) -> Config {
-        fs::read_to_string(&self.path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        self.load_result().unwrap_or_default()
     }
 
     pub fn save(&self, config: &Config) -> Result<()> {
@@ -89,7 +98,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{atomic_write, ConfigStore};
+    use super::{atomic_write, Config, ConfigStore};
     use std::{
         fs,
         path::{Path, PathBuf},
@@ -128,6 +137,46 @@ mod tests {
 
         assert_eq!(config.tp, "TPTEST");
         assert_eq!(config.intake, "INTAKE-A");
+        fs::remove_dir_all(dir).expect("remove test directory");
+    }
+
+    #[test]
+    fn missing_config_load_result_returns_default() {
+        let dir = test_dir();
+        fs::create_dir_all(&dir).expect("create test directory");
+        let path = dir.join("missing.json");
+
+        let config = ConfigStore::new(path)
+            .load_result()
+            .expect("missing config");
+
+        assert_eq!(config, Config::default());
+        fs::remove_dir_all(dir).expect("remove test directory");
+    }
+
+    #[test]
+    fn corrupt_config_load_result_errors_while_load_keeps_the_tui_fallback() {
+        let dir = test_dir();
+        fs::create_dir_all(&dir).expect("create test directory");
+        let path = dir.join("config.json");
+        fs::write(&path, b"{not-json").expect("write corrupt config");
+        let store = ConfigStore::new(path);
+
+        assert!(store.load_result().is_err());
+        assert_eq!(store.load(), Config::default());
+
+        fs::remove_dir_all(dir).expect("remove test directory");
+    }
+
+    #[test]
+    fn unreadable_config_load_result_returns_error() {
+        let dir = test_dir();
+        fs::create_dir_all(&dir).expect("create test directory");
+        let path = dir.join("config.json");
+        fs::create_dir(&path).expect("create directory at config path");
+
+        assert!(ConfigStore::new(path).load_result().is_err());
+
         fs::remove_dir_all(dir).expect("remove test directory");
     }
 
