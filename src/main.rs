@@ -1,7 +1,12 @@
+mod campus;
 mod config;
 mod portal;
 
 use anyhow::Result;
+use campus::{
+    iso_time_slice, next_classroom_day, BlockFilter, CampusIndex, DurationFilter, RoomAvailability,
+    RoomStatus,
+};
 use chrono::{Datelike, Duration, Local, NaiveDate, Timelike, Weekday};
 use config::Config;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
@@ -17,7 +22,7 @@ use ratatui::{
     DefaultTerminal, Frame,
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::mpsc::{self, Receiver, Sender},
     thread,
     time::{Duration as StdDuration, Instant},
@@ -26,126 +31,6 @@ use std::{
 // ==============================================================================
 // Classroom Finder Logic & Enums
 // ==============================================================================
-
-#[derive(Clone, Debug)]
-struct RoomDayClass {
-    start_min: u32,
-    end_min: u32,
-    module: String,
-    lecturer: String,
-}
-
-#[derive(Clone, Debug)]
-enum RoomStatus {
-    VacantAllDay,
-    VacantNow {
-        until_min: u32,
-        dur_mins: u32,
-    },
-    OccupiedNow {
-        until_min: u32,
-        current_module: String,
-        lecturer: String,
-    },
-}
-
-#[derive(Clone, Debug)]
-struct RoomAvailability {
-    room: String,
-    status: RoomStatus,
-    classes: Vec<RoomDayClass>,
-}
-
-#[derive(PartialEq, Clone, Copy, Debug)]
-enum BlockFilter {
-    All,
-    BlockA,
-    BlockB,
-    BlockC,
-    BlockD,
-    BlockE,
-    Spine,
-    Auditorium,
-    Labs,
-}
-
-impl BlockFilter {
-    fn name(&self) -> &'static str {
-        match self {
-            BlockFilter::All => "All Blocks",
-            BlockFilter::BlockA => "Block A",
-            BlockFilter::BlockB => "Block B",
-            BlockFilter::BlockC => "Block C",
-            BlockFilter::BlockD => "Block D",
-            BlockFilter::BlockE => "Block E",
-            BlockFilter::Spine => "Spine",
-            BlockFilter::Auditorium => "Auditoriums",
-            BlockFilter::Labs => "Labs & Studios",
-        }
-    }
-
-    fn next(&self) -> Self {
-        match self {
-            BlockFilter::All => BlockFilter::BlockA,
-            BlockFilter::BlockA => BlockFilter::BlockB,
-            BlockFilter::BlockB => BlockFilter::BlockC,
-            BlockFilter::BlockC => BlockFilter::BlockD,
-            BlockFilter::BlockD => BlockFilter::BlockE,
-            BlockFilter::BlockE => BlockFilter::Spine,
-            BlockFilter::Spine => BlockFilter::Auditorium,
-            BlockFilter::Auditorium => BlockFilter::Labs,
-            BlockFilter::Labs => BlockFilter::All,
-        }
-    }
-
-    fn matches(&self, room: &str) -> bool {
-        let r = room.to_uppercase();
-        match self {
-            BlockFilter::All => true,
-            BlockFilter::BlockA => r.starts_with("A-"),
-            BlockFilter::BlockB => r.starts_with("B-"),
-            BlockFilter::BlockC => r.starts_with("C-"),
-            BlockFilter::BlockD => r.starts_with("D-"),
-            BlockFilter::BlockE => r.starts_with("E-"),
-            BlockFilter::Spine => r.contains("SPINE") || r.starts_with("S-"),
-            BlockFilter::Auditorium => r.contains("AUDITORIUM") || r.starts_with("AUD"),
-            BlockFilter::Labs => {
-                r.contains("LAB") || r.contains("WORKSHOP") || r.contains("STUDIO")
-            }
-        }
-    }
-}
-
-#[derive(PartialEq, Clone, Copy, Debug)]
-enum DurationFilter {
-    All,
-    Min1Hour,
-    Min2Hours,
-    Min3Hours,
-    RestOfDay,
-}
-
-impl DurationFilter {
-    fn name(&self) -> &'static str {
-        match self {
-            DurationFilter::All => "Any Duration",
-            DurationFilter::Min1Hour => "≥ 1 Hour Free",
-            DurationFilter::Min2Hours => "≥ 2 Hours Free",
-            DurationFilter::Min3Hours => "≥ 3 Hours Free",
-            DurationFilter::RestOfDay => "Free Rest of Day",
-        }
-    }
-
-    fn next(&self) -> Self {
-        match self {
-            DurationFilter::All => DurationFilter::Min1Hour,
-            DurationFilter::Min1Hour => DurationFilter::Min2Hours,
-            DurationFilter::Min2Hours => DurationFilter::Min3Hours,
-            DurationFilter::Min3Hours => DurationFilter::RestOfDay,
-            DurationFilter::RestOfDay => DurationFilter::All,
-        }
-    }
-}
 
 // ==============================================================================
 // Background Messages
@@ -253,6 +138,8 @@ struct App {
 
     // Classroom Finder
     all_scheduled_classes: Vec<ScheduledClass>,
+    campus_index: CampusIndex,
+    room_availabilities: Vec<RoomAvailability>,
     campus_etag: Option<String>,
     campus_last_modified: Option<String>,
     campus_from_cache: bool,
@@ -313,6 +200,8 @@ impl App {
             week_offset: 0,
             day_filter: None,
             all_scheduled_classes: vec![],
+            campus_index: CampusIndex::build(&[]),
+            room_availabilities: vec![],
             campus_etag: None,
             campus_last_modified: None,
             campus_from_cache: false,
@@ -464,312 +353,23 @@ impl App {
             .collect()
     }
 
-    fn calculate_room_availabilities(&self) -> Vec<RoomAvailability> {
+    fn refresh_room_availabilities(&mut self) {
         let now = Local::now();
-        let current_weekday = self.classroom_day.unwrap_or_else(|| now.weekday());
-        let target_day_code = match current_weekday {
-            Weekday::Mon => "MON",
-            Weekday::Tue => "TUE",
-            Weekday::Wed => "WED",
-            Weekday::Thu => "THU",
-            Weekday::Fri => "FRI",
-            Weekday::Sat => "SAT",
-            Weekday::Sun => "SUN",
-        };
-
-        let now_mins = now.hour() * 60 + now.minute();
-
-        let mut rooms_map: HashMap<String, Vec<RoomDayClass>> = HashMap::new();
-        let mut all_unique_rooms: HashSet<String> = HashSet::new();
-
-        for c in &self.all_scheduled_classes {
-            let r = match &c.room {
-                Some(rm) if !rm.trim().is_empty() => rm.trim().to_string(),
-                _ => continue,
-            };
-
-            // Skip online / virtual rooms
-            let ru = r.to_uppercase();
-            if ru.contains("ONLINE")
-                || ru.starts_with("ONL")
-                || ru.starts_with("ONLM")
-                || ru.contains("VIRTUAL")
-            {
-                continue;
-            }
-
-            all_unique_rooms.insert(r.clone());
-
-            let day_matches = c
-                .day
-                .as_deref()
-                .map(|d| d.eq_ignore_ascii_case(target_day_code))
-                .unwrap_or(false);
-            if !day_matches {
-                continue;
-            }
-
-            let start_min =
-                parse_time_to_minutes(c.time_from_iso.as_deref(), c.time_from.as_deref());
-            let end_min = parse_time_to_minutes(c.time_to_iso.as_deref(), c.time_to.as_deref());
-
-            if let (Some(s), Some(e)) = (start_min, end_min) {
-                let module = c
-                    .module_name
-                    .clone()
-                    .or_else(|| c.modid.clone())
-                    .unwrap_or_else(|| "Class".into());
-                let lecturer = c.lecturer.clone().unwrap_or_else(|| "TBA".into());
-
-                rooms_map.entry(r).or_default().push(RoomDayClass {
-                    start_min: s,
-                    end_min: e,
-                    module,
-                    lecturer,
-                });
-            }
-        }
-
-        let mut results = Vec::new();
-
-        for room in all_unique_rooms {
-            if !self.block_filter.matches(&room) {
-                continue;
-            }
-            if !room_search_matches(&room, &self.room_search) {
-                continue;
-            }
-
-            let mut classes = rooms_map.remove(&room).unwrap_or_default();
-            classes.sort_by_key(|c| (c.start_min, c.end_min));
-
-            // Dedupe identical slots (same start/end/module)
-            let mut deduped: Vec<RoomDayClass> = Vec::new();
-            for c in classes {
-                if let Some(last) = deduped.last() {
-                    if last.start_min == c.start_min
-                        && last.end_min == c.end_min
-                        && last.module == c.module
-                    {
-                        continue;
-                    }
-                }
-                deduped.push(c);
-            }
-            let classes = deduped;
-
-            let status = if classes.is_empty() {
-                RoomStatus::VacantAllDay
-            } else {
-                let mut occupied = None;
-                for c in &classes {
-                    if c.start_min <= now_mins && now_mins < c.end_min {
-                        occupied = Some(c.clone());
-                        break;
-                    }
-                }
-
-                if let Some(c) = occupied {
-                    RoomStatus::OccupiedNow {
-                        until_min: c.end_min,
-                        current_module: c.module,
-                        lecturer: c.lecturer,
-                    }
-                } else {
-                    let next_start = classes
-                        .iter()
-                        .find(|c| c.start_min > now_mins)
-                        .map(|c| c.start_min);
-                    match next_start {
-                        Some(nxt) => RoomStatus::VacantNow {
-                            until_min: nxt,
-                            dur_mins: nxt.saturating_sub(now_mins),
-                        },
-                        // No more classes today → free for the rest of the day
-                        // Use a high sentinel so duration filters treat it as "long free"
-                        None => RoomStatus::VacantNow {
-                            until_min: 18 * 60 + 30,
-                            dur_mins: (18u32 * 60 + 30).saturating_sub(now_mins),
-                        },
-                    }
-                }
-            };
-
-            match (&self.duration_filter, &status) {
-                (DurationFilter::Min1Hour, RoomStatus::VacantNow { dur_mins, .. })
-                    if *dur_mins < 60 =>
-                {
-                    continue
-                }
-                (DurationFilter::Min2Hours, RoomStatus::VacantNow { dur_mins, .. })
-                    if *dur_mins < 120 =>
-                {
-                    continue
-                }
-                (DurationFilter::Min3Hours, RoomStatus::VacantNow { dur_mins, .. })
-                    if *dur_mins < 180 =>
-                {
-                    continue
-                }
-                // Rest of day = no more classes after now
-                (DurationFilter::RestOfDay, RoomStatus::VacantNow { until_min, .. })
-                    if *until_min < 18 * 60 + 30 =>
-                {
-                    continue
-                }
-                (
-                    DurationFilter::Min1Hour
-                    | DurationFilter::Min2Hours
-                    | DurationFilter::Min3Hours
-                    | DurationFilter::RestOfDay,
-                    RoomStatus::OccupiedNow { .. },
-                ) => continue,
-                _ => {}
-            }
-
-            results.push(RoomAvailability {
-                room,
-                status,
-                classes,
-            });
-        }
-
-        // Sort: Vacant rooms with longest free duration first
-        results.sort_by(|a, b| {
-            let score_a = match a.status {
-                RoomStatus::VacantAllDay => 10000,
-                RoomStatus::VacantNow { dur_mins, .. } => dur_mins as i32 + 1000,
-                RoomStatus::OccupiedNow { until_min, .. } => -(until_min as i32),
-            };
-            let score_b = match b.status {
-                RoomStatus::VacantAllDay => 10000,
-                RoomStatus::VacantNow { dur_mins, .. } => dur_mins as i32 + 1000,
-                RoomStatus::OccupiedNow { until_min, .. } => -(until_min as i32),
-            };
-            score_b.cmp(&score_a).then_with(|| a.room.cmp(&b.room))
-        });
-
-        results
+        let day = self.classroom_day.unwrap_or_else(|| now.weekday());
+        self.room_availabilities = self.campus_index.availabilities(
+            day,
+            now.hour() * 60 + now.minute(),
+            self.block_filter,
+            self.duration_filter,
+            &self.room_search,
+        );
     }
-}
-
-fn room_search_matches(room: &str, query: &str) -> bool {
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return true;
-    }
-    let raw_room = room.to_uppercase();
-    let raw_query = trimmed.to_uppercase();
-
-    // 1. Direct substring match
-    if raw_room.contains(&raw_query) {
-        return true;
-    }
-
-    // 2. Normalized alphanumeric match (ignores hyphens, spaces, symbols)
-    let norm_room: String = room
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .collect::<String>()
-        .to_uppercase();
-    let norm_query: String = trimmed
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .collect::<String>()
-        .to_uppercase();
-    if !norm_query.is_empty() && norm_room.contains(&norm_query) {
-        return true;
-    }
-
-    // 3. Term-by-term match (e.g. "E 5 1" or "E-05-01")
-    let terms: Vec<&str> = trimmed
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| !t.is_empty())
-        .collect();
-    if !terms.is_empty() {
-        let all_terms_match = terms.iter().all(|term| {
-            let term_up = term.to_uppercase();
-            if raw_room.contains(&term_up) {
-                true
-            } else if let Ok(num) = term.parse::<u32>() {
-                let padded = format!("{:02}", num);
-                let unpadded = format!("{}", num);
-                raw_room.contains(&padded) || raw_room.contains(&unpadded)
-            } else {
-                false
-            }
-        });
-        if all_terms_match {
-            return true;
-        }
-    }
-
-    false
-}
-
-fn iso_time_slice(s: &str) -> Option<&str> {
-    let slice = s.get(11..16)?;
-    let bytes = slice.as_bytes();
-    if bytes.len() == 5
-        && bytes[0].is_ascii_digit()
-        && bytes[1].is_ascii_digit()
-        && bytes[2] == b':'
-        && bytes[3].is_ascii_digit()
-        && bytes[4].is_ascii_digit()
-    {
-        Some(slice)
-    } else {
-        None
-    }
-}
-
-fn parse_time_to_minutes(iso: Option<&str>, plain: Option<&str>) -> Option<u32> {
-    if let Some(s) = iso {
-        let time = iso_time_slice(s)?;
-        let h: u32 = time[0..2].parse().ok()?;
-        let m: u32 = time[3..5].parse().ok()?;
-        return Some(h * 60 + m);
-    }
-    if let Some(p) = plain {
-        let parts: Vec<&str> = p.split_whitespace().collect();
-        if parts.len() == 2 {
-            let time_parts: Vec<&str> = parts[0].split(':').collect();
-            if time_parts.len() == 2 {
-                let mut h: u32 = time_parts[0].parse().ok()?;
-                let m: u32 = time_parts[1].parse().ok()?;
-                let is_pm = parts
-                    .get(1)
-                    .map(|s| s.eq_ignore_ascii_case("PM"))
-                    .unwrap_or(false);
-                if is_pm && h < 12 {
-                    h += 12;
-                } else if !is_pm && h == 12 {
-                    h = 0;
-                }
-                return Some(h * 60 + m);
-            }
-        }
-    }
-    None
 }
 
 fn week_offset_for_date(target: NaiveDate, today: NaiveDate) -> i64 {
     let days_from_mon = today.weekday().num_days_from_monday() as i64;
     let this_mon = today - Duration::days(days_from_mon);
     (target - this_mon).num_days().div_euclid(7)
-}
-
-fn next_classroom_day(current: Option<Weekday>) -> Option<Weekday> {
-    match current {
-        None => Some(Weekday::Mon),
-        Some(Weekday::Mon) => Some(Weekday::Tue),
-        Some(Weekday::Tue) => Some(Weekday::Wed),
-        Some(Weekday::Wed) => Some(Weekday::Thu),
-        Some(Weekday::Thu) => Some(Weekday::Fri),
-        Some(Weekday::Fri) => Some(Weekday::Sat),
-        Some(Weekday::Sat) => Some(Weekday::Sun),
-        Some(Weekday::Sun) => None,
-    }
 }
 
 fn exam_date_label<'a>(since: Option<&'a str>, end_date: Option<&'a str>) -> &'a str {
@@ -1270,7 +870,8 @@ fn draw_classroom_finder_tab(f: &mut Frame, app: &mut App, area: Rect) {
         .constraints([Constraint::Length(3), Constraint::Min(0)])
         .split(area);
 
-    let rooms = app.calculate_room_availabilities();
+    app.refresh_room_availabilities();
+    let rooms = app.room_availabilities.clone();
 
     // 1. Controls Filter Header
     let day_name = match app.classroom_day {
@@ -1385,6 +986,11 @@ fn draw_classroom_finder_tab(f: &mut Frame, app: &mut App, area: Rect) {
                     "[OCCUPIED]",
                     format!("Occupied until {:02}:{:02}", until_min / 60, until_min % 60),
                     Style::default().fg(Color::Red),
+                ),
+                RoomStatus::Unknown => (
+                    "[UNKNOWN]",
+                    "Schedule times could not be validated".to_string(),
+                    Style::default().fg(Color::Yellow),
                 ),
             };
 
@@ -1539,6 +1145,12 @@ fn draw_room_timeline(f: &mut Frame, room: &RoomAvailability, area: Rect) {
                 lecturer
             ),
             Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ),
+        RoomStatus::Unknown => Span::styled(
+            "⚠ UNKNOWN — schedule times could not be validated",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
         ),
     };
 
@@ -1953,6 +1565,8 @@ fn run(
                         "Classroom schedule loaded from {source}: {count} total classes across campus"
                     );
                     app.all_scheduled_classes = result.classes;
+                    app.campus_index = CampusIndex::build(&app.all_scheduled_classes);
+                    app.refresh_room_availabilities();
                     app.campus_etag = result.etag;
                     app.campus_last_modified = result.last_modified;
                     app.campus_from_cache = result.from_cache;
@@ -2220,14 +1834,16 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                 app.load_week_timetable(true);
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                let len = app.calculate_room_availabilities().len();
+                app.refresh_room_availabilities();
+                let len = app.room_availabilities.len();
                 if len > 0 {
                     let i = app.room_table_state.selected().unwrap_or(0);
                     app.room_table_state.select(Some((i + 1) % len));
                 }
             }
             KeyCode::Up | KeyCode::Char('k') => {
-                let len = app.calculate_room_availabilities().len();
+                app.refresh_room_availabilities();
+                let len = app.room_availabilities.len();
                 if len > 0 {
                     let i = app.room_table_state.selected().unwrap_or(0);
                     app.room_table_state
@@ -2302,6 +1918,7 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use campus::{next_classroom_day, parse_time_to_minutes, room_search_matches};
     use portal::parse_timetable_html;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
