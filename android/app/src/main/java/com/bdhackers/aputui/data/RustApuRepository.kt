@@ -38,7 +38,7 @@ class RustApuRepository internal constructor(
         engineDispatcher = Dispatchers.IO.limitedParallelism(2),
     )
 
-    private val engineMutex = Mutex()
+    private val lifecycleMutex = Mutex()
     private var engine: EngineOperations? = null
     private val closed = AtomicBoolean(false)
 
@@ -54,7 +54,7 @@ class RustApuRepository internal constructor(
         if (!closed.compareAndSet(false, true)) return
         runBlocking {
             withContext(engineDispatcher) {
-                val currentEngine = engineMutex.withLock { engine }
+                val currentEngine = lifecycleMutex.withLock { engine }
                 if (currentEngine != null) {
                     runCatching { currentEngine.shutdown() }
                     currentEngine.close()
@@ -67,11 +67,11 @@ class RustApuRepository internal constructor(
         check(!closed.get()) { "repository is closed" }
         return withContext(engineDispatcher) {
             check(!closed.get()) { "repository is closed" }
-            val currentEngine = engineMutex.withLock {
+            lifecycleMutex.withLock {
                 check(!closed.get()) { "repository is closed" }
-                engine ?: engineFactory().also { engine = it }
+                val currentEngine = engine ?: engineFactory().also { engine = it }
+                block(currentEngine)
             }
-            block(currentEngine)
         }
     }
 

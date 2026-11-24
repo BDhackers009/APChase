@@ -8,6 +8,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -137,27 +139,47 @@ class RustApuRepositoryTest {
     }
 
     @Test
-    fun closeCanRaceAnInFlightEngineCallWithoutUseAfterClose() = runTest {
+    fun closeWaitsForInFlightEngineCallAndRejectsNewWork() = runTest {
         val callStarted = CountDownLatch(1)
         val releaseCall = CountDownLatch(1)
+        val closeDispatched = CountDownLatch(1)
+        val closeCompleted = CountDownLatch(1)
+        val dispatchCount = AtomicInteger()
+        val dispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                if (dispatchCount.incrementAndGet() == 2) {
+                    closeDispatched.countDown()
+                }
+                Dispatchers.IO.dispatch(context, block)
+            }
+        }
         val engine = FakeEngineOperations(
             loadAction = {
                 callStarted.countDown()
                 check(releaseCall.await(5, TimeUnit.SECONDS))
             },
         )
-        val repository = RustApuRepository({ engine }, Dispatchers.IO)
+        val repository = RustApuRepository({ engine }, dispatcher)
 
         try {
             val inFlightCall = async(Dispatchers.Default) { repository.loadConfig() }
             assertTrue(callStarted.await(5, TimeUnit.SECONDS))
 
-            val closeCall = async(Dispatchers.Default) { repository.close() }
-            assertTrue(engine.closeCalled.await(5, TimeUnit.SECONDS))
-            assertTrue(engine.shutdownCalled.await(5, TimeUnit.SECONDS))
+            val closeCall = async(Dispatchers.Default) {
+                repository.close()
+                closeCompleted.countDown()
+            }
+            assertTrue(closeDispatched.await(5, TimeUnit.SECONDS))
+
+            val laterCall = async(Dispatchers.Default) { runCatching { repository.loadConfig() } }
+            assertTrue(laterCall.await().isFailure)
+            assertFalse(closeCompleted.await(100, TimeUnit.MILLISECONDS))
+            assertEquals(1L, engine.shutdownCalled.count)
+            assertEquals(1, engine.events.count { it.name == "load" })
 
             releaseCall.countDown()
             assertEquals(emptyConfig(), inFlightCall.await())
+            assertTrue(closeCompleted.await(5, TimeUnit.SECONDS))
             closeCall.await()
             assertEquals(
                 listOf("load", "shutdown", "close"),
@@ -189,7 +211,6 @@ internal class FakeEngineOperations(
 
     val events = Collections.synchronizedList(mutableListOf<Event>())
     val shutdownCalled = CountDownLatch(1)
-    val closeCalled = CountDownLatch(1)
     var savedConfig: EngineConfig? = null
         private set
     var syncedTp: String? = null
@@ -219,7 +240,6 @@ internal class FakeEngineOperations(
 
     override fun close() {
         record("close")
-        closeCalled.countDown()
     }
 
     private fun record(name: String) {
