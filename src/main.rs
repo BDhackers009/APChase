@@ -5,7 +5,10 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Row, Table, TableState, Tabs},
+    widgets::{
+        Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Row, Table,
+        TableState, Tabs,
+    },
     DefaultTerminal, Frame,
 };
 use serde::{Deserialize, Serialize};
@@ -44,7 +47,10 @@ impl Config {
     }
 
     fn save(&self) {
-        let _ = fs::write(Self::path(), serde_json::to_string_pretty(self).unwrap_or_default());
+        let _ = fs::write(
+            Self::path(),
+            serde_json::to_string_pretty(self).unwrap_or_default(),
+        );
     }
 }
 
@@ -142,8 +148,15 @@ struct RoomDayClass {
 #[derive(Clone, Debug)]
 enum RoomStatus {
     VacantAllDay,
-    VacantNow { until_min: u32, dur_mins: u32 },
-    OccupiedNow { until_min: u32, current_module: String, lecturer: String },
+    VacantNow {
+        until_min: u32,
+        dur_mins: u32,
+    },
+    OccupiedNow {
+        until_min: u32,
+        current_module: String,
+        lecturer: String,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -206,7 +219,9 @@ impl BlockFilter {
             BlockFilter::BlockE => r.starts_with("E-"),
             BlockFilter::Spine => r.contains("SPINE") || r.starts_with("S-"),
             BlockFilter::Auditorium => r.contains("AUDITORIUM") || r.starts_with("AUD"),
-            BlockFilter::Labs => r.contains("LAB") || r.contains("WORKSHOP") || r.contains("STUDIO"),
+            BlockFilter::Labs => {
+                r.contains("LAB") || r.contains("WORKSHOP") || r.contains("STUDIO")
+            }
         }
     }
 }
@@ -247,11 +262,24 @@ impl DurationFilter {
 // ==============================================================================
 
 enum WorkerRequest {
-    FetchProfile { tp: String, save: bool },
-    FetchTimetable { intake: String, group: String, week: String },
-    FetchExams { intake: String },
-    FetchWeekTimetable { force_refresh: bool },
-    QuickLookup { query: String },
+    FetchProfile {
+        tp: String,
+        save: bool,
+    },
+    FetchTimetable {
+        intake: String,
+        group: String,
+        week: String,
+    },
+    FetchExams {
+        intake: String,
+    },
+    FetchWeekTimetable {
+        force_refresh: bool,
+    },
+    QuickLookup {
+        query: String,
+    },
 }
 
 enum WorkerResponse {
@@ -379,7 +407,11 @@ impl App {
         };
 
         let mut app = Self {
-            tab: if config.tp.is_empty() { Tab::Profile } else { Tab::Timetable },
+            tab: if config.tp.is_empty() {
+                Tab::Profile
+            } else {
+                Tab::Timetable
+            },
             config,
             lookup: None,
             classes: vec![],
@@ -417,7 +449,12 @@ impl App {
     }
 
     fn sync_intake_selection(&mut self) {
-        if let Some(pos) = self.config.available_intakes.iter().position(|i| i == &self.config.intake) {
+        if let Some(pos) = self
+            .config
+            .available_intakes
+            .iter()
+            .position(|i| i == &self.config.intake)
+        {
             self.intake_list_state.select(Some(pos));
         } else if !self.config.available_intakes.is_empty() {
             self.intake_list_state.select(Some(0));
@@ -475,12 +512,21 @@ impl App {
         if let Some(cached) = self.classes_cache.get(&key) {
             self.classes = cached.clone();
             self.status = format!("Timetable for week {} (cached)", week);
-            self.timetable_table_state.select(if self.classes.is_empty() { None } else { Some(0) });
+            self.timetable_table_state
+                .select(if self.classes.is_empty() {
+                    None
+                } else {
+                    Some(0)
+                });
             return;
         }
 
         self.status = format!("Fetching timetable for week {}...", week);
-        self.dispatch(WorkerRequest::FetchTimetable { intake, group, week });
+        self.dispatch(WorkerRequest::FetchTimetable {
+            intake,
+            group,
+            week,
+        });
     }
 
     fn load_current_exams(&mut self) {
@@ -567,7 +613,8 @@ impl App {
                 continue;
             }
 
-            let start_min = parse_time_to_minutes(c.time_from_iso.as_deref(), c.time_from.as_deref());
+            let start_min =
+                parse_time_to_minutes(c.time_from_iso.as_deref(), c.time_from.as_deref());
             let end_min = parse_time_to_minutes(c.time_to_iso.as_deref(), c.time_to.as_deref());
 
             if let (Some(s), Some(e)) = (start_min, end_min) {
@@ -708,7 +755,6 @@ impl App {
 
         results
     }
-
 }
 
 fn room_search_matches(room: &str, query: &str) -> bool {
@@ -725,14 +771,25 @@ fn room_search_matches(room: &str, query: &str) -> bool {
     }
 
     // 2. Normalized alphanumeric match (ignores hyphens, spaces, symbols)
-    let norm_room: String = room.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_uppercase();
-    let norm_query: String = trimmed.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_uppercase();
+    let norm_room: String = room
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .to_uppercase();
+    let norm_query: String = trimmed
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .to_uppercase();
     if !norm_query.is_empty() && norm_room.contains(&norm_query) {
         return true;
     }
 
     // 3. Term-by-term match (e.g. "E 5 1" or "E-05-01")
-    let terms: Vec<&str> = trimmed.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()).collect();
+    let terms: Vec<&str> = trimmed
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
     if !terms.is_empty() {
         let all_terms_match = terms.iter().all(|term| {
             let term_up = term.to_uppercase();
@@ -784,7 +841,10 @@ fn parse_time_to_minutes(iso: Option<&str>, plain: Option<&str>) -> Option<u32> 
             if time_parts.len() == 2 {
                 let mut h: u32 = time_parts[0].parse().ok()?;
                 let m: u32 = time_parts[1].parse().ok()?;
-                let is_pm = parts.get(1).map(|s| s.eq_ignore_ascii_case("PM")).unwrap_or(false);
+                let is_pm = parts
+                    .get(1)
+                    .map(|s| s.eq_ignore_ascii_case("PM"))
+                    .unwrap_or(false);
                 if is_pm && h < 12 {
                     h += 12;
                 } else if !is_pm && h == 12 {
@@ -824,7 +884,10 @@ fn exam_date_label<'a>(since: Option<&'a str>, end_date: Option<&'a str>) -> &'a
 }
 
 fn exam_time_label(since: Option<&str>, until: Option<&str>) -> String {
-    match (since.and_then(iso_time_slice), until.and_then(iso_time_slice)) {
+    match (
+        since.and_then(iso_time_slice),
+        until.and_then(iso_time_slice),
+    ) {
         (Some(start), Some(end)) => format!("{start} - {end}"),
         _ => "TBA".into(),
     }
@@ -857,42 +920,45 @@ fn start_worker(req_rx: Receiver<WorkerRequest>, res_tx: Sender<WorkerResponse>)
                             });
                         }
                         Err(e) => {
-                            let _ = res_tx.send(WorkerResponse::Error(format!("Profile error: {e}")));
+                            let _ =
+                                res_tx.send(WorkerResponse::Error(format!("Profile error: {e}")));
                         }
                     }
                 }
-                WorkerRequest::FetchTimetable { intake, group, week } => {
-                    match fetch_timetable_sync(&client, &intake, &group, &week) {
-                        Ok(classes) => {
-                            let _ = res_tx.send(WorkerResponse::TimetableLoaded {
-                                intake,
-                                group,
-                                week,
-                                classes,
-                            });
-                        }
-                        Err(e) => {
-                            let _ = res_tx.send(WorkerResponse::Error(format!("Timetable error: {e}")));
-                        }
+                WorkerRequest::FetchTimetable {
+                    intake,
+                    group,
+                    week,
+                } => match fetch_timetable_sync(&client, &intake, &group, &week) {
+                    Ok(classes) => {
+                        let _ = res_tx.send(WorkerResponse::TimetableLoaded {
+                            intake,
+                            group,
+                            week,
+                            classes,
+                        });
                     }
-                }
-                WorkerRequest::FetchExams { intake } => {
-                    match fetch_exams_sync(&client, &intake) {
-                        Ok(exams) => {
-                            let _ = res_tx.send(WorkerResponse::ExamsLoaded { intake, exams });
-                        }
-                        Err(e) => {
-                            let _ = res_tx.send(WorkerResponse::Error(format!("Exam error: {e}")));
-                        }
+                    Err(e) => {
+                        let _ = res_tx.send(WorkerResponse::Error(format!("Timetable error: {e}")));
                     }
-                }
+                },
+                WorkerRequest::FetchExams { intake } => match fetch_exams_sync(&client, &intake) {
+                    Ok(exams) => {
+                        let _ = res_tx.send(WorkerResponse::ExamsLoaded { intake, exams });
+                    }
+                    Err(e) => {
+                        let _ = res_tx.send(WorkerResponse::Error(format!("Exam error: {e}")));
+                    }
+                },
                 WorkerRequest::FetchWeekTimetable { force_refresh } => {
                     match fetch_weekntimetable_sync(&client, force_refresh) {
                         Ok(list) => {
                             let _ = res_tx.send(WorkerResponse::WeekTimetableLoaded(list));
                         }
                         Err(e) => {
-                            let _ = res_tx.send(WorkerResponse::Error(format!("Classroom schedule error: {e}")));
+                            let _ = res_tx.send(WorkerResponse::Error(format!(
+                                "Classroom schedule error: {e}"
+                            )));
                         }
                     }
                 }
@@ -908,17 +974,20 @@ fn start_worker(req_rx: Receiver<WorkerRequest>, res_tx: Sender<WorkerResponse>)
                                 });
                             }
                             Err(e) => {
-                                let _ = res_tx.send(WorkerResponse::Error(format!("Lookup error: {e}")));
+                                let _ = res_tx
+                                    .send(WorkerResponse::Error(format!("Lookup error: {e}")));
                             }
                         }
                     } else {
                         let intake = query.to_uppercase();
                         match fetch_exams_sync(&client, &intake) {
                             Ok(exams) => {
-                                let _ = res_tx.send(WorkerResponse::QuickLookupExams { intake, exams });
+                                let _ =
+                                    res_tx.send(WorkerResponse::QuickLookupExams { intake, exams });
                             }
                             Err(e) => {
-                                let _ = res_tx.send(WorkerResponse::Error(format!("Lookup error: {e}")));
+                                let _ = res_tx
+                                    .send(WorkerResponse::Error(format!("Lookup error: {e}")));
                             }
                         }
                     }
@@ -928,7 +997,10 @@ fn start_worker(req_rx: Receiver<WorkerRequest>, res_tx: Sender<WorkerResponse>)
     });
 }
 
-fn fetch_profile_sync(client: &reqwest::blocking::Client, tp: &str) -> Result<(Vec<String>, String)> {
+fn fetch_profile_sync(
+    client: &reqwest::blocking::Client,
+    tp: &str,
+) -> Result<(Vec<String>, String)> {
     let url = format!(
         "https://s3-ap-southeast-1.amazonaws.com/apspace-user-settings-sync/{}",
         tp.to_lowercase()
@@ -941,7 +1013,10 @@ fn fetch_profile_sync(client: &reqwest::blocking::Client, tp: &str) -> Result<(V
 
     let data: ProfileResponse = res.json()?;
     let intakes = data.intake_history.map(|h| h.data).unwrap_or_default();
-    let group = data.intake_group.and_then(|g| g.data).unwrap_or_else(|| "G1".into());
+    let group = data
+        .intake_group
+        .and_then(|g| g.data)
+        .unwrap_or_else(|| "G1".into());
 
     if intakes.is_empty() {
         anyhow::bail!("No intake history found for {tp}");
@@ -1022,7 +1097,8 @@ fn parse_timetable_html(html: &str) -> Vec<ClassRow> {
             let date_raw = &cells[0];
             let time_raw = &cells[1];
 
-            if date_raw.to_uppercase().contains("DATE") || time_raw.to_uppercase().contains("TIME") {
+            if date_raw.to_uppercase().contains("DATE") || time_raw.to_uppercase().contains("TIME")
+            {
                 continue;
             }
 
@@ -1078,7 +1154,10 @@ fn fetch_exams_sync(client: &reqwest::blocking::Client, intake: &str) -> Result<
     Ok(exams)
 }
 
-fn fetch_weekntimetable_sync(client: &reqwest::blocking::Client, force_refresh: bool) -> Result<Vec<ScheduledClass>> {
+fn fetch_weekntimetable_sync(
+    client: &reqwest::blocking::Client,
+    force_refresh: bool,
+) -> Result<Vec<ScheduledClass>> {
     // Disk cache (valid for current calendar week)
     let cache_dir = dirs::cache_dir()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -1087,7 +1166,9 @@ fn fetch_weekntimetable_sync(client: &reqwest::blocking::Client, force_refresh: 
 
     let today = Local::now().date_naive();
     let days_from_mon = today.weekday().num_days_from_monday() as i64;
-    let week_mon = (today - Duration::days(days_from_mon)).format("%Y-%m-%d").to_string();
+    let week_mon = (today - Duration::days(days_from_mon))
+        .format("%Y-%m-%d")
+        .to_string();
     let cache_path = cache_dir.join(format!("weektimetable-{week_mon}.json"));
 
     // Clean up old cache files from previous weeks
@@ -1147,7 +1228,9 @@ fn fetch_weekntimetable_sync(client: &reqwest::blocking::Client, force_refresh: 
                     use std::io::Read;
                     let mut decoder = flate2::read::GzDecoder::new(&bytes[..]);
                     let mut decompressed = String::new();
-                    if decoder.read_to_string(&mut decompressed).is_ok() && decompressed.trim_start().starts_with('[') {
+                    if decoder.read_to_string(&mut decompressed).is_ok()
+                        && decompressed.trim_start().starts_with('[')
+                    {
                         decompressed
                     } else {
                         String::from_utf8_lossy(&bytes).into_owned()
@@ -1155,7 +1238,10 @@ fn fetch_weekntimetable_sync(client: &reqwest::blocking::Client, force_refresh: 
                 };
 
                 if text.trim_start().starts_with('<') {
-                    last_err = format!("S3 returned XML: {}", text.chars().take(80).collect::<String>());
+                    last_err = format!(
+                        "S3 returned XML: {}",
+                        text.chars().take(80).collect::<String>()
+                    );
                     continue;
                 }
 
@@ -1164,11 +1250,10 @@ fn fetch_weekntimetable_sync(client: &reqwest::blocking::Client, force_refresh: 
                     Err(e) => {
                         // fallback: parse as Value array then convert
                         match serde_json::from_str::<Vec<serde_json::Value>>(&text) {
-                            Ok(raw) => {
-                                raw.into_iter()
-                                    .filter_map(|v| serde_json::from_value(v).ok())
-                                    .collect()
-                            }
+                            Ok(raw) => raw
+                                .into_iter()
+                                .filter_map(|v| serde_json::from_value(v).ok())
+                                .collect(),
                             Err(_) => {
                                 last_err = format!("JSON parse error: {e}");
                                 continue;
@@ -1195,7 +1280,6 @@ fn fetch_weekntimetable_sync(client: &reqwest::blocking::Client, force_refresh: 
     anyhow::bail!("{last_err}")
 }
 
-
 // ==============================================================================
 // UI Rendering
 // ==============================================================================
@@ -1212,11 +1296,26 @@ fn ui(f: &mut Frame, app: &mut App) {
 
     // 1. Top Header Tabs
     let titles = vec![
-        Line::from(vec![Span::styled("[1] ", Style::default().fg(Color::Yellow)), Span::raw("Timetable")]),
-        Line::from(vec![Span::styled("[2] ", Style::default().fg(Color::Yellow)), Span::raw("Exams")]),
-        Line::from(vec![Span::styled("[3] ", Style::default().fg(Color::Yellow)), Span::raw("Classroom Finder")]),
-        Line::from(vec![Span::styled("[4] ", Style::default().fg(Color::Yellow)), Span::raw("Quick Lookup")]),
-        Line::from(vec![Span::styled("[5] ", Style::default().fg(Color::Yellow)), Span::raw("Profile & Intakes")]),
+        Line::from(vec![
+            Span::styled("[1] ", Style::default().fg(Color::Yellow)),
+            Span::raw("Timetable"),
+        ]),
+        Line::from(vec![
+            Span::styled("[2] ", Style::default().fg(Color::Yellow)),
+            Span::raw("Exams"),
+        ]),
+        Line::from(vec![
+            Span::styled("[3] ", Style::default().fg(Color::Yellow)),
+            Span::raw("Classroom Finder"),
+        ]),
+        Line::from(vec![
+            Span::styled("[4] ", Style::default().fg(Color::Yellow)),
+            Span::raw("Quick Lookup"),
+        ]),
+        Line::from(vec![
+            Span::styled("[5] ", Style::default().fg(Color::Yellow)),
+            Span::raw("Profile & Intakes"),
+        ]),
     ];
 
     let identity_label = if let Some(lookup) = &app.lookup {
@@ -1234,7 +1333,11 @@ fn ui(f: &mut Frame, app: &mut App) {
         .title(format!(
             " APU Student Portal • {} • {} ({}) ",
             identity_label,
-            if app.active_intake().is_empty() { "No Intake" } else { app.active_intake() },
+            if app.active_intake().is_empty() {
+                "No Intake"
+            } else {
+                app.active_intake()
+            },
             app.active_group()
         ))
         .title_alignment(Alignment::Right)
@@ -1285,16 +1388,32 @@ fn draw_timetable_tab(f: &mut Frame, app: &mut App, area: Rect) {
 
     let header_info = Paragraph::new(Line::from(vec![
         Span::styled("Week Starting: ", Style::default().fg(Color::DarkGray)),
-        Span::styled(mon.format("%Y-%m-%d").to_string(), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            mon.format("%Y-%m-%d").to_string(),
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw("   |   "),
         Span::styled("Offset: ", Style::default().fg(Color::DarkGray)),
-        Span::styled(format!("{:+}", app.week_offset), Style::default().fg(Color::Yellow)),
+        Span::styled(
+            format!("{:+}", app.week_offset),
+            Style::default().fg(Color::Yellow),
+        ),
         Span::raw("   |   "),
         Span::styled("Filter: ", Style::default().fg(Color::DarkGray)),
-        Span::styled(filter_str, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            filter_str,
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw("   |   "),
         Span::styled("Classes: ", Style::default().fg(Color::DarkGray)),
-        Span::styled(app.filtered_classes().len().to_string(), Style::default().fg(Color::White)),
+        Span::styled(
+            app.filtered_classes().len().to_string(),
+            Style::default().fg(Color::White),
+        ),
     ]))
     .block(
         Block::bordered()
@@ -1314,7 +1433,11 @@ fn draw_timetable_tab(f: &mut Frame, app: &mut App, area: Rect) {
         let p = Paragraph::new(msg)
             .alignment(Alignment::Center)
             .style(Style::default().fg(Color::Yellow))
-            .block(Block::bordered().border_type(BorderType::Rounded).title(" Classes "));
+            .block(
+                Block::bordered()
+                    .border_type(BorderType::Rounded)
+                    .title(" Classes "),
+            );
         f.render_widget(p, chunks[1]);
         return;
     }
@@ -1357,9 +1480,21 @@ fn draw_timetable_tab(f: &mut Frame, app: &mut App, area: Rect) {
         ],
     )
     .header(
-        Row::new(["DAY", "DATE", "TIME", "CLASSROOM", "LOCATION", "SUBJECT / MODULE", "LECTURER"])
-            .style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
-            .bottom_margin(1),
+        Row::new([
+            "DAY",
+            "DATE",
+            "TIME",
+            "CLASSROOM",
+            "LOCATION",
+            "SUBJECT / MODULE",
+            "LECTURER",
+        ])
+        .style(
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )
+        .bottom_margin(1),
     )
     .block(
         Block::bordered()
@@ -1410,9 +1545,17 @@ fn draw_exams_tab(f: &mut Frame, app: &mut App, area: Rect) {
             let (status_text, style) = if exam_date < today_ymd.as_str() {
                 ("[DONE]", Style::default().fg(Color::DarkGray))
             } else if exam_date == today_ymd.as_str() {
-                ("[TODAY]", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD))
+                (
+                    "[TODAY]",
+                    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+                )
             } else {
-                ("[UPCOMING]", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD))
+                (
+                    "[UPCOMING]",
+                    Style::default()
+                        .fg(Color::Green)
+                        .add_modifier(Modifier::BOLD),
+                )
             };
 
             Row::new(vec![
@@ -1441,17 +1584,37 @@ fn draw_exams_tab(f: &mut Frame, app: &mut App, area: Rect) {
         ],
     )
     .header(
-        Row::new(["STATUS", "DATE", "TIME", "MODULE", "SUBJECT DESCRIPTION", "VENUE", "RESULT DATE"])
-            .style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
-            .bottom_margin(1),
+        Row::new([
+            "STATUS",
+            "DATE",
+            "TIME",
+            "MODULE",
+            "SUBJECT DESCRIPTION",
+            "VENUE",
+            "RESULT DATE",
+        ])
+        .style(
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )
+        .bottom_margin(1),
     )
     .block(
         Block::bordered()
-            .title(format!(" Examinations • {} ({} Scheduled) ", app.active_intake(), app.exams.len()))
+            .title(format!(
+                " Examinations • {} ({} Scheduled) ",
+                app.active_intake(),
+                app.exams.len()
+            ))
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(Color::Magenta)),
     )
-    .row_highlight_style(Style::default().bg(Color::Rgb(50, 20, 50)).add_modifier(Modifier::BOLD))
+    .row_highlight_style(
+        Style::default()
+            .bg(Color::Rgb(50, 20, 50))
+            .add_modifier(Modifier::BOLD),
+    )
     .highlight_symbol("▶ ");
 
     f.render_stateful_widget(table, area, &mut app.exams_table_state);
@@ -1496,21 +1659,43 @@ fn draw_classroom_finder_tab(f: &mut Frame, app: &mut App, area: Rect) {
 
     let filter_line = Line::from(vec![
         Span::styled("Day: ", Style::default().fg(Color::DarkGray)),
-        Span::styled(day_name, Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            day_name,
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw("  [d] | "),
         Span::styled("Block: ", Style::default().fg(Color::DarkGray)),
-        Span::styled(app.block_filter.name(), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            app.block_filter.name(),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw("  [b] | "),
         Span::styled("Duration: ", Style::default().fg(Color::DarkGray)),
-        Span::styled(app.duration_filter.name(), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            app.duration_filter.name(),
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::raw("  [u] | "),
         Span::styled("Search: ", Style::default().fg(Color::DarkGray)),
         Span::styled(
-            if app.room_search.is_empty() { "None [/]" } else { &app.room_search },
+            if app.room_search.is_empty() {
+                "None [/]"
+            } else {
+                &app.room_search
+            },
             Style::default().fg(Color::White),
         ),
         Span::raw(" | "),
-        Span::styled(format!("{} Rooms Matching", rooms.len()), Style::default().fg(Color::Magenta)),
+        Span::styled(
+            format!("{} Rooms Matching", rooms.len()),
+            Style::default().fg(Color::Magenta),
+        ),
     ]);
 
     let filter_header = Paragraph::new(filter_line).block(
@@ -1538,12 +1723,21 @@ fn draw_classroom_finder_tab(f: &mut Frame, app: &mut App, area: Rect) {
                 RoomStatus::VacantAllDay => (
                     "[FREE ALL DAY]",
                     "No classes today".to_string(),
-                    Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(Color::Green)
+                        .add_modifier(Modifier::BOLD),
                 ),
-                RoomStatus::VacantNow { until_min, dur_mins } => {
+                RoomStatus::VacantNow {
+                    until_min,
+                    dur_mins,
+                } => {
                     let h = dur_mins / 60;
                     let m = dur_mins % 60;
-                    let dur_str = if h > 0 { format!("{}h {}m", h, m) } else { format!("{}m", m) };
+                    let dur_str = if h > 0 {
+                        format!("{}h {}m", h, m)
+                    } else {
+                        format!("{}m", m)
+                    };
                     let detail = if *until_min >= 18 * 60 + 30 {
                         if *dur_mins > 0 {
                             format!("Free for {} (until 18:30)", dur_str)
@@ -1551,12 +1745,19 @@ fn draw_classroom_finder_tab(f: &mut Frame, app: &mut App, area: Rect) {
                             "Free (Rest of day)".to_string()
                         }
                     } else {
-                        format!("Free for {} (until {:02}:{:02})", dur_str, until_min / 60, until_min % 60)
+                        format!(
+                            "Free for {} (until {:02}:{:02})",
+                            dur_str,
+                            until_min / 60,
+                            until_min % 60
+                        )
                     };
                     (
                         "[VACANT NOW]",
                         detail,
-                        Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD),
                     )
                 }
                 RoomStatus::OccupiedNow { until_min, .. } => (
@@ -1566,7 +1767,12 @@ fn draw_classroom_finder_tab(f: &mut Frame, app: &mut App, area: Rect) {
                 ),
             };
 
-            Row::new(vec![status_badge.to_string(), r.room.clone(), status_detail]).style(style)
+            Row::new(vec![
+                status_badge.to_string(),
+                r.room.clone(),
+                status_detail,
+            ])
+            .style(style)
         })
         .collect();
 
@@ -1580,7 +1786,11 @@ fn draw_classroom_finder_tab(f: &mut Frame, app: &mut App, area: Rect) {
     )
     .header(
         Row::new(["AVAILABILITY", "ROOM", "TIMING DETAILS"])
-            .style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+            .style(
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )
             .bottom_margin(1),
     )
     .block(
@@ -1589,7 +1799,11 @@ fn draw_classroom_finder_tab(f: &mut Frame, app: &mut App, area: Rect) {
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(Color::Cyan)),
     )
-    .row_highlight_style(Style::default().bg(Color::Rgb(40, 50, 40)).add_modifier(Modifier::BOLD))
+    .row_highlight_style(
+        Style::default()
+            .bg(Color::Rgb(40, 50, 40))
+            .add_modifier(Modifier::BOLD),
+    )
     .highlight_symbol("▶ ");
 
     if rooms.is_empty() {
@@ -1621,7 +1835,11 @@ fn draw_classroom_finder_tab(f: &mut Frame, app: &mut App, area: Rect) {
     } else {
         let p = Paragraph::new("Select a room to view its schedule.")
             .alignment(Alignment::Center)
-            .block(Block::bordered().border_type(BorderType::Rounded).title(" Room Day Schedule "));
+            .block(
+                Block::bordered()
+                    .border_type(BorderType::Rounded)
+                    .title(" Room Day Schedule "),
+            );
         f.render_widget(p, content_chunks[1]);
     }
 }
@@ -1633,15 +1851,25 @@ fn draw_room_timeline(f: &mut Frame, room: &RoomAvailability, area: Rect) {
 
     timeline_lines.push(Line::from(vec![
         Span::styled("Room: ", Style::default().fg(Color::DarkGray)),
-        Span::styled(&room.room, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            &room.room,
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        ),
     ]));
 
     let current_status_desc = match &room.status {
         RoomStatus::VacantAllDay => Span::styled(
             "🟢 VACANT ALL DAY",
-            Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
         ),
-        RoomStatus::VacantNow { dur_mins, until_min } => {
+        RoomStatus::VacantNow {
+            dur_mins,
+            until_min,
+        } => {
             if *until_min >= 18 * 60 + 30 {
                 if *dur_mins > 0 {
                     Span::styled(
@@ -1650,12 +1878,16 @@ fn draw_room_timeline(f: &mut Frame, room: &RoomAvailability, area: Rect) {
                             dur_mins / 60,
                             dur_mins % 60
                         ),
-                        Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD),
                     )
                 } else {
                     Span::styled(
                         "🟢 VACANT NOW (Rest of day)",
-                        Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                        Style::default()
+                            .fg(Color::Cyan)
+                            .add_modifier(Modifier::BOLD),
                     )
                 }
             } else {
@@ -1667,7 +1899,9 @@ fn draw_room_timeline(f: &mut Frame, room: &RoomAvailability, area: Rect) {
                         until_min / 60,
                         until_min % 60
                     ),
-                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(Color::Cyan)
+                        .add_modifier(Modifier::BOLD),
                 )
             }
         }
@@ -1691,7 +1925,9 @@ fn draw_room_timeline(f: &mut Frame, room: &RoomAvailability, area: Rect) {
         Span::styled("Status: ", Style::default().fg(Color::DarkGray)),
         current_status_desc,
     ]));
-    timeline_lines.push(Line::from("─".repeat(area.width.saturating_sub(4) as usize)));
+    timeline_lines.push(Line::from(
+        "─".repeat(area.width.saturating_sub(4) as usize),
+    ));
 
     if room.classes.is_empty() {
         timeline_lines.push(Line::from(""));
@@ -1719,9 +1955,14 @@ fn draw_room_timeline(f: &mut Frame, room: &RoomAvailability, area: Rect) {
                             c.start_min / 60,
                             c.start_min % 60
                         ),
-                        Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                        Style::default()
+                            .fg(Color::Green)
+                            .add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled(format!("VACANT ({})", dur_str), Style::default().fg(Color::Green)),
+                    Span::styled(
+                        format!("VACANT ({})", dur_str),
+                        Style::default().fg(Color::Green),
+                    ),
                 ]));
                 timeline_lines.push(Line::from(""));
             }
@@ -1739,7 +1980,9 @@ fn draw_room_timeline(f: &mut Frame, room: &RoomAvailability, area: Rect) {
                 ),
                 Span::styled(
                     &c.module,
-                    Style::default().fg(Color::White).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(Color::White)
+                        .add_modifier(Modifier::BOLD),
                 ),
             ]));
             timeline_lines.push(Line::from(vec![
@@ -1758,20 +2001,23 @@ fn draw_room_timeline(f: &mut Frame, room: &RoomAvailability, area: Rect) {
             let dur_str = format!("{}h {}m", dur / 60, dur % 60);
             timeline_lines.push(Line::from(vec![
                 Span::styled(
-                    format!(
-                        "🟢 {:02}:{:02} - 18:30 ",
-                        cur / 60,
-                        cur % 60
-                    ),
-                    Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                    format!("🟢 {:02}:{:02} - 18:30 ", cur / 60, cur % 60),
+                    Style::default()
+                        .fg(Color::Green)
+                        .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(format!("VACANT ({})", dur_str), Style::default().fg(Color::Green)),
+                Span::styled(
+                    format!("VACANT ({})", dur_str),
+                    Style::default().fg(Color::Green),
+                ),
             ]));
         } else {
             timeline_lines.push(Line::from(vec![
                 Span::styled(
                     format!("🟢 {:02}:{:02} onwards ", cur / 60, cur % 60),
-                    Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(Color::Green)
+                        .add_modifier(Modifier::BOLD),
                 ),
                 Span::styled("VACANT (Rest of Day)", Style::default().fg(Color::Green)),
             ]));
@@ -1786,7 +2032,6 @@ fn draw_room_timeline(f: &mut Frame, room: &RoomAvailability, area: Rect) {
     );
     f.render_widget(p, area);
 }
-
 
 // ==============================================================================
 // Quick Lookup & Profile Tabs
@@ -1832,11 +2077,21 @@ fn draw_profile_tab(f: &mut Frame, app: &mut App, area: Rect) {
     let profile_lines = vec![
         Line::from(vec![
             Span::styled("Student TP: ", Style::default().fg(Color::DarkGray)),
-            Span::styled(&app.config.tp, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                &app.config.tp,
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
         ]),
         Line::from(vec![
             Span::styled("Active Intake: ", Style::default().fg(Color::DarkGray)),
-            Span::styled(&app.config.intake, Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                &app.config.intake,
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD),
+            ),
         ]),
         Line::from(vec![
             Span::styled("Intake Group: ", Style::default().fg(Color::DarkGray)),
@@ -1845,13 +2100,29 @@ fn draw_profile_tab(f: &mut Frame, app: &mut App, area: Rect) {
         Line::from(""),
         Line::from(vec![
             Span::styled("Press ", Style::default().fg(Color::DarkGray)),
-            Span::styled("e", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
-            Span::styled(" to change TP number & sync profile", Style::default().fg(Color::White)),
+            Span::styled(
+                "e",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                " to change TP number & sync profile",
+                Style::default().fg(Color::White),
+            ),
         ]),
         Line::from(vec![
             Span::styled("Press ", Style::default().fg(Color::DarkGray)),
-            Span::styled("Enter", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
-            Span::styled(" on the right to activate selected intake", Style::default().fg(Color::White)),
+            Span::styled(
+                "Enter",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                " on the right to activate selected intake",
+                Style::default().fg(Color::White),
+            ),
         ]),
     ];
 
@@ -1875,7 +2146,9 @@ fn draw_profile_tab(f: &mut Frame, app: &mut App, area: Rect) {
                 format!("  {}", code)
             };
             ListItem::new(text).style(if is_active {
-                Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(Color::Green)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(Color::White)
             })
@@ -1920,7 +2193,9 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
         Span::styled(
             format!(" {} ", spinner),
             if app.loading {
-                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(Color::Green)
             },
@@ -1945,10 +2220,17 @@ fn draw_input_modal(f: &mut Frame, app: &App) {
 
     let prompt = app.input_prompt.as_deref().unwrap_or("Enter value:");
     let input_widget = Paragraph::new(app.input_buf.as_str())
-        .style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+        .style(
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )
         .block(
             Block::bordered()
-                .title(format!(" {} (Press Enter to submit, Esc to cancel) ", prompt))
+                .title(format!(
+                    " {} (Press Enter to submit, Esc to cancel) ",
+                    prompt
+                ))
                 .border_type(BorderType::Double)
                 .border_style(Style::default().fg(Color::Cyan)),
         );
@@ -1979,7 +2261,11 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
 // Event Loop & Input Handling
 // ==============================================================================
 
-fn run(terminal: &mut DefaultTerminal, mut app: App, res_rx: Receiver<WorkerResponse>) -> Result<()> {
+fn run(
+    terminal: &mut DefaultTerminal,
+    mut app: App,
+    res_rx: Receiver<WorkerResponse>,
+) -> Result<()> {
     let mut last_tick = Instant::now();
     let tick_rate = StdDuration::from_millis(50);
 
@@ -2008,26 +2294,45 @@ fn run(terminal: &mut DefaultTerminal, mut app: App, res_rx: Receiver<WorkerResp
                     app.load_current_timetable();
                     app.load_current_exams();
                 }
-                WorkerResponse::TimetableLoaded { intake, group, week, classes } => {
+                WorkerResponse::TimetableLoaded {
+                    intake,
+                    group,
+                    week,
+                    classes,
+                } => {
                     app.status = format!("Loaded {} classes for week {}", classes.len(), week);
                     app.classes_cache.insert(
-                        TimetableKey { intake, group, week },
+                        TimetableKey {
+                            intake,
+                            group,
+                            week,
+                        },
                         classes.clone(),
                     );
                     app.classes = classes;
-                    app.timetable_table_state.select(if app.classes.is_empty() { None } else { Some(0) });
+                    app.timetable_table_state.select(if app.classes.is_empty() {
+                        None
+                    } else {
+                        Some(0)
+                    });
                 }
                 WorkerResponse::ExamsLoaded { intake, exams } => {
                     app.status = format!("Loaded {} exams for {}", exams.len(), intake);
                     app.exams = exams;
-                    app.exams_table_state.select(if app.exams.is_empty() { None } else { Some(0) });
+                    app.exams_table_state
+                        .select(if app.exams.is_empty() { None } else { Some(0) });
                 }
                 WorkerResponse::WeekTimetableLoaded(list) => {
-                    app.status = format!("Classroom schedule loaded: {} total classes across campus", list.len());
+                    app.status = format!(
+                        "Classroom schedule loaded: {} total classes across campus",
+                        list.len()
+                    );
                     app.all_scheduled_classes = list;
                     app.room_table_state.select(Some(0));
                 }
-                WorkerResponse::QuickLookupProfile { tp, intake, group, .. } => {
+                WorkerResponse::QuickLookupProfile {
+                    tp, intake, group, ..
+                } => {
                     app.status = format!("Lookup complete for {tp}: Intake {intake}");
                     app.lookup = Some(LookupIdentity {
                         tp: Some(tp),
@@ -2039,14 +2344,16 @@ fn run(terminal: &mut DefaultTerminal, mut app: App, res_rx: Receiver<WorkerResp
                     app.load_current_exams();
                 }
                 WorkerResponse::QuickLookupExams { intake, exams } => {
-                    app.status = format!("Lookup complete for intake {intake}: {} exams", exams.len());
+                    app.status =
+                        format!("Lookup complete for intake {intake}: {} exams", exams.len());
                     app.lookup = Some(LookupIdentity {
                         tp: None,
                         intake,
                         group: String::new(),
                     });
                     app.exams = exams;
-                    app.exams_table_state.select(if app.exams.is_empty() { None } else { Some(0) });
+                    app.exams_table_state
+                        .select(if app.exams.is_empty() { None } else { Some(0) });
                     app.tab = Tab::Exams;
                 }
                 WorkerResponse::Error(err) => {
@@ -2099,7 +2406,10 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                             if !val.is_empty() {
                                 app.lookup = None;
                                 app.status = format!("Syncing profile for {}...", val);
-                                app.dispatch(WorkerRequest::FetchProfile { tp: val, save: true });
+                                app.dispatch(WorkerRequest::FetchProfile {
+                                    tp: val,
+                                    save: true,
+                                });
                             }
                         }
                         InputCallback::QuickLookup => {
@@ -2146,7 +2456,11 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
             return Ok(());
         }
         KeyCode::BackTab => {
-            let prev_idx = if app.tab as usize == 0 { 4 } else { app.tab as usize - 1 };
+            let prev_idx = if app.tab as usize == 0 {
+                4
+            } else {
+                app.tab as usize - 1
+            };
             app.tab = Tab::from_index(prev_idx);
             if app.tab == Tab::ClassroomFinder && app.all_scheduled_classes.is_empty() {
                 app.load_week_timetable(false);
@@ -2226,7 +2540,8 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                 let len = app.filtered_classes().len();
                 if len > 0 {
                     let i = app.timetable_table_state.selected().unwrap_or(0);
-                    app.timetable_table_state.select(Some(if i == 0 { len - 1 } else { i - 1 }));
+                    app.timetable_table_state
+                        .select(Some(if i == 0 { len - 1 } else { i - 1 }));
                 }
             }
             _ => {}
@@ -2246,7 +2561,8 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                 let len = app.exams.len();
                 if len > 0 {
                     let i = app.exams_table_state.selected().unwrap_or(0);
-                    app.exams_table_state.select(Some(if i == 0 { len - 1 } else { i - 1 }));
+                    app.exams_table_state
+                        .select(Some(if i == 0 { len - 1 } else { i - 1 }));
                 }
             }
             _ => {}
@@ -2286,7 +2602,8 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                 let len = app.calculate_room_availabilities().len();
                 if len > 0 {
                     let i = app.room_table_state.selected().unwrap_or(0);
-                    app.room_table_state.select(Some(if i == 0 { len - 1 } else { i - 1 }));
+                    app.room_table_state
+                        .select(Some(if i == 0 { len - 1 } else { i - 1 }));
                 }
             }
             _ => {}
@@ -2313,7 +2630,8 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                 let len = app.config.available_intakes.len();
                 if len > 0 {
                     let i = app.intake_list_state.selected().unwrap_or(0);
-                    app.intake_list_state.select(Some(if i == 0 { len - 1 } else { i - 1 }));
+                    app.intake_list_state
+                        .select(Some(if i == 0 { len - 1 } else { i - 1 }));
                 }
             }
             KeyCode::Enter => {
@@ -2369,7 +2687,10 @@ mod tests {
 
     #[test]
     fn exam_date_label_extracts_ten_byte_date_from_iso_string() {
-        assert_eq!(exam_date_label(Some("2026-12-01T08:30:00"), None), "2026-12-01");
+        assert_eq!(
+            exam_date_label(Some("2026-12-01T08:30:00"), None),
+            "2026-12-01"
+        );
     }
 
     #[test]
@@ -2391,7 +2712,10 @@ mod tests {
 
     #[test]
     fn parse_time_to_minutes_accepts_iso_and_plain_times() {
-        assert_eq!(parse_time_to_minutes(Some("2026-12-01T08:30:00"), None), Some(510));
+        assert_eq!(
+            parse_time_to_minutes(Some("2026-12-01T08:30:00"), None),
+            Some(510)
+        );
         assert_eq!(parse_time_to_minutes(None, Some("02:30 PM")), Some(870));
         assert_eq!(parse_time_to_minutes(None, Some("12:00 AM")), Some(0));
     }
@@ -2399,7 +2723,10 @@ mod tests {
     #[test]
     fn parse_time_to_minutes_returns_none_for_short_or_multibyte_iso() {
         assert_eq!(parse_time_to_minutes(Some("TBA"), None), None);
-        assert_eq!(parse_time_to_minutes(Some("2026-12-01T😀:30:00"), None), None);
+        assert_eq!(
+            parse_time_to_minutes(Some("2026-12-01T😀:30:00"), None),
+            None
+        );
     }
 
     #[test]
@@ -2433,9 +2760,18 @@ mod tests {
             group: "G1".into(),
             week: "2026-11-23".into(),
         };
-        let other_intake = TimetableKey { intake: "UCFF2512CT".into(), ..base.clone() };
-        let other_group = TimetableKey { group: "G2".into(), ..base.clone() };
-        let other_week = TimetableKey { week: "2026-11-30".into(), ..base.clone() };
+        let other_intake = TimetableKey {
+            intake: "UCFF2512CT".into(),
+            ..base.clone()
+        };
+        let other_group = TimetableKey {
+            group: "G2".into(),
+            ..base.clone()
+        };
+        let other_week = TimetableKey {
+            week: "2026-11-30".into(),
+            ..base.clone()
+        };
 
         assert_ne!(base, other_intake);
         assert_ne!(base, other_group);
