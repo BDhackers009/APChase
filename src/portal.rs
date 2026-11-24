@@ -85,6 +85,8 @@ pub(crate) struct CampusFetchResult {
     pub(crate) cache_error: Option<String>,
 }
 
+const MAX_RETRY_AFTER: StdDuration = StdDuration::from_secs(5);
+
 #[derive(Clone, Debug)]
 pub(crate) struct RetryPolicy {
     pub(crate) max_retries: u32,
@@ -282,10 +284,7 @@ fn decode_campus_payload(bytes: &[u8]) -> Result<String> {
 
 fn parse_campus_json(text: &str) -> Result<Vec<ScheduledClass>> {
     if text.trim_start().starts_with('<') {
-        anyhow::bail!(
-            "APU campus schedule returned XML: {}",
-            text.chars().take(80).collect::<String>()
-        );
+        anyhow::bail!("APU campus schedule returned XML instead of JSON");
     }
     match serde_json::from_str::<Vec<ScheduledClass>>(text) {
         Ok(classes) => Ok(classes),
@@ -339,7 +338,7 @@ fn retry_after(headers: &HeaderMap) -> Option<StdDuration> {
         .get(RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
-        .map(StdDuration::from_secs)
+        .map(|seconds| StdDuration::from_secs(seconds).min(MAX_RETRY_AFTER))
 }
 
 fn get_json_with_retry<T: DeserializeOwned>(
@@ -591,6 +590,17 @@ mod tests {
     }
 
     #[test]
+    fn retry_after_is_capped_to_avoid_stalling_the_worker() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::RETRY_AFTER,
+            "999999".parse().expect("valid header value"),
+        );
+
+        assert_eq!(super::retry_after(&headers), Some(Duration::from_secs(5)));
+    }
+
+    #[test]
     fn html_error_page_is_not_an_empty_timetable() {
         assert!(super::parse_timetable_html("<html><body>upstream error</body></html>").is_err());
     }
@@ -618,6 +628,15 @@ mod tests {
         );
 
         assert!(super::parse_timetable_html(html).is_err());
+    }
+
+    #[test]
+    fn campus_xml_error_does_not_expose_upstream_body() {
+        let error =
+            super::parse_campus_json("<Error><Message>synthetic-private-detail</Message></Error>")
+                .expect_err("XML must remain an error");
+
+        assert!(!error.to_string().contains("synthetic-private-detail"));
     }
 
     #[test]

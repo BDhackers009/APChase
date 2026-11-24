@@ -126,7 +126,9 @@ fn parse_class_event(class: &ClassRow, week: NaiveDate) -> Option<ClassEvent> {
 
 fn parse_class_time_range(value: &str) -> Option<(NaiveTime, NaiveTime)> {
     let (start, end) = value.split_once(" - ")?;
-    Some((parse_clock_time(start)?, parse_clock_time(end)?))
+    let start = parse_clock_time(start)?;
+    let end = parse_clock_time(end)?;
+    (end > start).then_some((start, end))
 }
 
 fn parse_clock_time(value: &str) -> Option<NaiveTime> {
@@ -273,6 +275,41 @@ mod tests {
         assert!(snapshot.next_class.is_none());
         assert!(snapshot.today_classes.is_empty());
         assert!(snapshot.next_exam.is_none());
+    }
+
+    #[test]
+    fn non_positive_class_intervals_are_ignored() {
+        let week = NaiveDate::from_ymd_opt(2026, 11, 23).expect("valid week");
+        let classes = vec![
+            class(
+                "Mon, 23-Nov-2026",
+                "Mon",
+                "10:00 - 09:00",
+                "E-05-01",
+                "REVERSED",
+            ),
+            class(
+                "Mon, 23-Nov-2026",
+                "Mon",
+                "11:00 - 11:00",
+                "E-05-02",
+                "ZERO_LENGTH",
+            ),
+            class(
+                "Mon, 23-Nov-2026",
+                "Mon",
+                "12:00 - 13:00",
+                "E-05-03",
+                "VALID",
+            ),
+        ];
+
+        let snapshot =
+            build_daily_snapshot(&classes, &[], week, apu_time(8, 0), Freshness::default());
+
+        assert_eq!(snapshot.next_class.expect("valid class").module, "VALID");
+        assert_eq!(snapshot.today_classes.len(), 1);
+        assert_eq!(snapshot.today_classes[0].module, "VALID");
     }
 
     #[test]
