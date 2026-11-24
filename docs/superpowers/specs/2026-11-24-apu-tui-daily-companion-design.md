@@ -1,7 +1,7 @@
 # APU TUI Daily Companion — Design
 
-Date: 2026-11-24  
-Status: Proposed for approval  
+Date: 2026-11-24
+Status: Approved; foundation implemented
 Scope: Incremental improvement of the existing Rust TUI; no rewrite
 
 ## Intent and why
