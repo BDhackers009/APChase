@@ -19,7 +19,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate, Weekday};
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::atomic::{AtomicBool, Ordering},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 uniffi::include_scaffolding!("apu");
@@ -203,32 +204,37 @@ impl std::error::Error for EngineError {}
 /// Application-scoped synchronous engine handle.
 pub struct ApuEngine {
     engine: Mutex<Option<Engine>>,
+    closed: AtomicBool,
 }
 
 impl ApuEngine {
     pub fn new(config_dir: String, cache_dir: String) -> Result<Self, Arc<EngineError>> {
-        catch_ffi(|| {
-            let engine = Engine::new(EnginePaths {
-                config_path: PathBuf::from(config_dir).join("config.json"),
-                cache_dir: PathBuf::from(cache_dir),
-            })
-            .map_err(|error| Arc::new(EngineError::from(error)))?;
-            Ok(Self {
-                engine: Mutex::new(Some(engine)),
-            })
-        })
+        catch_ffi(
+            || {
+                let engine = Engine::new(EnginePaths {
+                    config_path: PathBuf::from(config_dir).join("config.json"),
+                    cache_dir: PathBuf::from(cache_dir),
+                })
+                .map_err(|error| Arc::new(EngineError::from(error)))?;
+                Ok(Self {
+                    engine: Mutex::new(Some(engine)),
+                    closed: AtomicBool::new(false),
+                })
+            },
+            || {},
+        )
     }
 
     pub fn load_config(&self) -> Result<EngineConfig, Arc<EngineError>> {
-        catch_ffi(|| self.with_engine(|engine| engine.load_config().map(EngineConfig::from)))
+        self.catch_ffi(|| self.with_engine(|engine| engine.load_config().map(EngineConfig::from)))
     }
 
     pub fn save_config(&self, config: EngineConfig) -> Result<(), Arc<EngineError>> {
-        catch_ffi(|| self.with_engine(|engine| engine.save_config(&CoreConfig::from(config))))
+        self.catch_ffi(|| self.with_engine(|engine| engine.save_config(&CoreConfig::from(config))))
     }
 
     pub fn sync_profile(&self, tp: String) -> Result<Profile, Arc<EngineError>> {
-        catch_ffi(|| self.with_engine(|engine| engine.sync_profile(&tp).map(Profile::from)))
+        self.catch_ffi(|| self.with_engine(|engine| engine.sync_profile(&tp).map(Profile::from)))
     }
 
     pub fn cached_timetable(
@@ -237,7 +243,7 @@ impl ApuEngine {
         group: String,
         week: String,
     ) -> Result<Option<TimetableSnapshot>, Arc<EngineError>> {
-        catch_ffi(|| {
+        self.catch_ffi(|| {
             self.with_engine(|engine| {
                 engine
                     .cached_timetable(&intake, &group, &week)
@@ -252,7 +258,7 @@ impl ApuEngine {
         group: String,
         week: String,
     ) -> Result<TimetableSnapshot, Arc<EngineError>> {
-        catch_ffi(|| {
+        self.catch_ffi(|| {
             self.with_engine(|engine| {
                 engine
                     .refresh_timetable(&intake, &group, &week)
@@ -262,7 +268,7 @@ impl ApuEngine {
     }
 
     pub fn cached_exams(&self, intake: String) -> Result<Option<ExamSnapshot>, Arc<EngineError>> {
-        catch_ffi(|| {
+        self.catch_ffi(|| {
             self.with_engine(|engine| {
                 engine
                     .cached_exams(&intake)
@@ -272,13 +278,13 @@ impl ApuEngine {
     }
 
     pub fn refresh_exams(&self, intake: String) -> Result<ExamSnapshot, Arc<EngineError>> {
-        catch_ffi(|| {
+        self.catch_ffi(|| {
             self.with_engine(|engine| engine.refresh_exams(&intake).map(ExamSnapshot::from))
         })
     }
 
     pub fn campus_schedule(&self, force_refresh: bool) -> Result<CampusSnapshot, Arc<EngineError>> {
-        catch_ffi(|| {
+        self.catch_ffi(|| {
             self.with_engine(|engine| {
                 engine
                     .campus_schedule(force_refresh)
@@ -295,7 +301,7 @@ impl ApuEngine {
         now: String,
         freshness: Freshness,
     ) -> Result<DailySnapshot, Arc<EngineError>> {
-        catch_ffi(|| {
+        self.catch_ffi(|| {
             self.with_engine(|_| {
                 let week = parse_date(&week)?;
                 let now = parse_timestamp(&now)?;
@@ -328,7 +334,7 @@ impl ApuEngine {
         duration: String,
         query: String,
     ) -> Result<Vec<RoomAvailability>, Arc<EngineError>> {
-        catch_ffi(|| {
+        self.catch_ffi(|| {
             self.with_engine(|engine| {
                 let day = parse_day(&day)?;
                 if now_minute >= 24 * 60 {
@@ -348,7 +354,7 @@ impl ApuEngine {
     }
 
     pub fn next_class(&self, now: String) -> Result<Option<ClassEvent>, Arc<EngineError>> {
-        catch_ffi(|| {
+        self.catch_ffi(|| {
             self.with_engine(|engine| {
                 let config = engine.load_config()?;
                 let now = parse_timestamp(&now)?;
@@ -360,9 +366,11 @@ impl ApuEngine {
     }
 
     pub fn close(&self) -> Result<(), Arc<EngineError>> {
-        catch_ffi(|| {
-            let mut engine = self.engine.lock().map_err(|_| EngineError::unknown())?;
-            if engine.take().is_none() {
+        self.catch_ffi(|| {
+            let already_closed = self.closed.swap(true, Ordering::SeqCst);
+            let mut engine = self.lock_engine_recovering_poison();
+            let had_engine = engine.take().is_some();
+            if already_closed || !had_engine {
                 return Err(EngineError::closed());
             }
             Ok(())
@@ -373,16 +381,50 @@ impl ApuEngine {
         &self,
         operation: impl FnOnce(&Engine) -> apu_core::Result<T>,
     ) -> Result<T, Arc<EngineError>> {
-        let engine = self.engine.lock().map_err(|_| EngineError::unknown())?;
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(EngineError::closed());
+        }
+        let engine = match self.engine.lock() {
+            Ok(engine) => engine,
+            Err(_) => {
+                self.closed.store(true, Ordering::SeqCst);
+                return Err(EngineError::closed());
+            }
+        };
         let engine = engine.as_ref().ok_or_else(EngineError::closed)?;
         operation(engine).map_err(|error| Arc::new(EngineError::from(error)))
+    }
+
+    fn catch_ffi<T>(
+        &self,
+        operation: impl FnOnce() -> Result<T, Arc<EngineError>>,
+    ) -> Result<T, Arc<EngineError>> {
+        catch_ffi(operation, || self.mark_closed())
+    }
+
+    fn mark_closed(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    fn lock_engine_recovering_poison(&self) -> MutexGuard<'_, Option<Engine>> {
+        match self.engine.lock() {
+            Ok(engine) => engine,
+            Err(poisoned) => poisoned.into_inner(),
+        }
     }
 }
 
 fn catch_ffi<T>(
     operation: impl FnOnce() -> Result<T, Arc<EngineError>>,
+    on_panic: impl FnOnce(),
 ) -> Result<T, Arc<EngineError>> {
-    catch_unwind(AssertUnwindSafe(operation)).unwrap_or_else(|_| Err(EngineError::unknown()))
+    match catch_unwind(AssertUnwindSafe(operation)) {
+        Ok(result) => result,
+        Err(_) => {
+            on_panic();
+            Err(EngineError::unknown())
+        }
+    }
 }
 
 fn parse_date(value: &str) -> apu_core::Result<NaiveDate> {
@@ -391,6 +433,14 @@ fn parse_date(value: &str) -> apu_core::Result<NaiveDate> {
 
 fn parse_timestamp(value: &str) -> apu_core::Result<DateTime<FixedOffset>> {
     DateTime::parse_from_rfc3339(value).map_err(|_| CoreError::Parse)
+}
+
+fn normalize_timestamp(value: Option<String>) -> Option<String> {
+    value.and_then(|value| {
+        DateTime::parse_from_rfc3339(&value)
+            .ok()
+            .map(|timestamp| timestamp.to_rfc3339())
+    })
 }
 
 fn parse_day(value: &str) -> apu_core::Result<Weekday> {
@@ -495,8 +545,8 @@ impl From<CoreExam> for Exam {
     fn from(exam: CoreExam) -> Self {
         Self {
             end_date: exam.end_date,
-            since: exam.since,
-            until: exam.until,
+            since: normalize_timestamp(exam.since),
+            until: normalize_timestamp(exam.until),
             module: exam.module,
             subject: exam.subject,
             venue: exam.venue,
@@ -509,8 +559,8 @@ impl From<Exam> for CoreExam {
     fn from(exam: Exam) -> Self {
         Self {
             end_date: exam.end_date,
-            since: exam.since,
-            until: exam.until,
+            since: normalize_timestamp(exam.since),
+            until: normalize_timestamp(exam.until),
             module: exam.module,
             subject: exam.subject,
             venue: exam.venue,
@@ -557,8 +607,8 @@ impl From<CoreScheduledClass> for CampusClass {
             lecturer: class.lecturer,
             time_from: class.time_from,
             time_to: class.time_to,
-            time_from_iso: class.time_from_iso,
-            time_to_iso: class.time_to_iso,
+            time_from_iso: normalize_timestamp(class.time_from_iso),
+            time_to_iso: normalize_timestamp(class.time_to_iso),
         }
     }
 }
@@ -747,6 +797,62 @@ mod tests {
     }
 
     #[test]
+    fn caught_panic_fails_closed_and_close_remains_reliable() {
+        let dir = TestDir::new();
+        let engine = ApuEngine::new(
+            dir.0.join("config").to_string_lossy().into_owned(),
+            dir.0.join("cache").to_string_lossy().into_owned(),
+        )
+        .expect("create engine");
+
+        let panic_error = engine
+            .catch_ffi(|| -> Result<(), Arc<EngineError>> {
+                let _guard = engine.engine.lock().expect("lock engine inside panic test");
+                panic!("synthetic panic while the engine mutex is held")
+            })
+            .expect_err("panic must be caught at the instance boundary");
+        let load_error = engine
+            .load_config()
+            .expect_err("engine must fail closed after a caught panic");
+        let close_error = engine
+            .close()
+            .expect_err("close must report the already closed engine");
+
+        assert_eq!(panic_error.code(), "unknown");
+        assert_eq!(load_error.code(), "closed");
+        assert_eq!(load_error.message(), "engine is closed");
+        assert_eq!(close_error.code(), "closed");
+        assert_eq!(close_error.message(), "engine is closed");
+    }
+
+    #[test]
+    fn poisoned_engine_mutex_fails_closed_instead_of_unknown() {
+        let dir = TestDir::new();
+        let engine = ApuEngine::new(
+            dir.0.join("config").to_string_lossy().into_owned(),
+            dir.0.join("cache").to_string_lossy().into_owned(),
+        )
+        .expect("create engine");
+        let poison = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let _guard = engine.engine.lock().expect("lock engine for poison test");
+            panic!("synthetic panic while the engine mutex is held");
+        }));
+        assert!(poison.is_err());
+
+        let load_error = engine
+            .load_config()
+            .expect_err("poisoned engine must fail closed");
+        let close_error = engine
+            .close()
+            .expect_err("close must recover the poisoned lock and report closed");
+
+        assert_eq!(load_error.code(), "closed");
+        assert_eq!(load_error.message(), "engine is closed");
+        assert_eq!(close_error.code(), "closed");
+        assert_eq!(close_error.message(), "engine is closed");
+    }
+
+    #[test]
     fn core_errors_map_to_stable_safe_ffi_errors() {
         let cases = [
             (
@@ -850,6 +956,51 @@ mod tests {
         assert_eq!(exams.exams[0].until, None);
         assert_eq!(exams.exams[0].subject, None);
         assert_eq!(exams.exams[0].result_date, None);
+    }
+
+    #[test]
+    fn exam_timestamps_are_normalized_or_dropped_at_the_ffi_boundary() {
+        let dir = TestDir::new();
+        let cache_dir = dir.0.join("cache");
+        fs::create_dir_all(&cache_dir).expect("create cache directory");
+        fs::write(
+            cache_dir.join("exams-v1-INTAKE%2DA.json"),
+            r#"{"version":1,"fetched_at":"2026-11-24T01:00:00+08:00","data":[{"since":"2026-12-01T01:00:00Z","until":"2026-12-01T03:00:00+08:00"},{"since":"TBA","until":"not-a-timestamp"}]}"#,
+        )
+        .expect("write exam cache");
+        let engine = ApuEngine::new(
+            dir.0.join("config").to_string_lossy().into_owned(),
+            cache_dir.to_string_lossy().into_owned(),
+        )
+        .expect("create engine");
+
+        let exams = engine
+            .cached_exams("INTAKE-A".into())
+            .expect("read exams")
+            .expect("cached exams");
+
+        assert_eq!(
+            exams.exams[0].since.as_deref(),
+            Some("2026-12-01T01:00:00+00:00")
+        );
+        assert_eq!(
+            exams.exams[0].until.as_deref(),
+            Some("2026-12-01T03:00:00+08:00")
+        );
+        assert_eq!(exams.exams[1].since, None);
+        assert_eq!(exams.exams[1].until, None);
+
+        let core = CoreExam::from(Exam {
+            end_date: None,
+            since: Some("2026-12-01T01:00:00Z".into()),
+            until: Some("TBA".into()),
+            module: None,
+            subject: None,
+            venue: None,
+            result_date: None,
+        });
+        assert_eq!(core.since.as_deref(), Some("2026-12-01T01:00:00+00:00"));
+        assert_eq!(core.until, None);
     }
 
     #[test]
@@ -969,6 +1120,60 @@ mod tests {
     }
 
     #[test]
+    fn campus_iso_timestamps_are_normalized_or_dropped_at_the_ffi_boundary() {
+        let dir = TestDir::new();
+        let cache_dir = dir.0.join("cache");
+        fs::create_dir_all(&cache_dir).expect("create cache directory");
+        fs::write(
+            cache_dir.join(format!("weektimetable-{}.json", apu_monday())),
+            r#"[
+                {"ROOM":"E-05-01","TIME_FROM_ISO":"2026-11-23T01:00:00Z","TIME_TO_ISO":"2026-11-23T10:00:00+08:00"},
+                {"ROOM":"E-05-02","TIME_FROM_ISO":"TBA","TIME_TO_ISO":"2026-11-23T10:00:00"},
+                {"ROOM":"E-05-03","TIME_FROM_ISO":"2026-11-23T09:00:00+08:00","TIME_TO_ISO":"bad"}
+            ]"#,
+        )
+        .expect("write campus cache");
+        let engine = ApuEngine::new(
+            dir.0.join("config").to_string_lossy().into_owned(),
+            cache_dir.to_string_lossy().into_owned(),
+        )
+        .expect("create engine");
+
+        let schedule = engine.campus_schedule(false).expect("campus schedule");
+        let first = schedule
+            .classes
+            .iter()
+            .find(|class| class.room.as_deref() == Some("E-05-01"))
+            .expect("first class");
+        let second = schedule
+            .classes
+            .iter()
+            .find(|class| class.room.as_deref() == Some("E-05-02"))
+            .expect("second class");
+        let third = schedule
+            .classes
+            .iter()
+            .find(|class| class.room.as_deref() == Some("E-05-03"))
+            .expect("third class");
+
+        assert_eq!(
+            first.time_from_iso.as_deref(),
+            Some("2026-11-23T01:00:00+00:00")
+        );
+        assert_eq!(
+            first.time_to_iso.as_deref(),
+            Some("2026-11-23T10:00:00+08:00")
+        );
+        assert_eq!(second.time_from_iso, None);
+        assert_eq!(second.time_to_iso, None);
+        assert_eq!(
+            third.time_from_iso.as_deref(),
+            Some("2026-11-23T09:00:00+08:00")
+        );
+        assert_eq!(third.time_to_iso, None);
+    }
+
+    #[test]
     fn next_class_uses_saved_config_and_returns_rfc3339() {
         let dir = TestDir::new();
         let cache_dir = dir.0.join("cache");
@@ -1030,8 +1235,11 @@ mod tests {
 
     #[test]
     fn ffi_boundary_catches_panics_as_unknown_errors() {
-        let error = catch_ffi(|| -> Result<(), Arc<EngineError>> { panic!("synthetic panic") })
-            .expect_err("panic must become an error");
+        let error = catch_ffi(
+            || -> Result<(), Arc<EngineError>> { panic!("synthetic panic") },
+            || {},
+        )
+        .expect_err("panic must become an error");
 
         assert_eq!(error.code(), "unknown");
         assert_eq!(error.message(), "engine operation failed");

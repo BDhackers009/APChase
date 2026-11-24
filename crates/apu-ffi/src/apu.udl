@@ -1,6 +1,7 @@
 namespace apu_engine {};
 
-// Timestamp fields use RFC3339 strings. Optional portal values stay optional.
+// Timestamp fields use RFC3339 strings. Invalid optional timestamps become null.
+// Optional portal values stay optional.
 // Room status values: vacant_all_day, vacant_now, occupied_now, unknown.
 // Room block values: all, block_a through block_e, spine, auditorium, labs.
 // Room duration values: all, min_1_hour, min_2_hours, min_3_hours, rest_of_day.
