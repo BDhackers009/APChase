@@ -36,28 +36,45 @@ use std::{
 // Background Messages
 // ==============================================================================
 
-enum WorkerRequest {
-    FetchProfile {
+type RequestId = u64;
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+enum RequestKey {
+    Profile {
         tp: String,
-        save: bool,
     },
-    FetchTimetable {
+    Timetable {
         intake: String,
         group: String,
         week: String,
     },
-    FetchExams {
+    Exams {
         intake: String,
     },
-    FetchWeekTimetable {
-        force_refresh: bool,
+    Campus,
+    QuickLookupProfile {
+        tp: String,
     },
-    QuickLookup {
-        query: String,
+    QuickLookupExams {
+        intake: String,
     },
 }
 
-enum WorkerResponse {
+enum WorkerPayload {
+    FetchProfile { save: bool },
+    FetchTimetable,
+    FetchExams,
+    FetchWeekTimetable { force_refresh: bool },
+    QuickLookup { query: String },
+}
+
+struct WorkerRequest {
+    request_id: RequestId,
+    key: RequestKey,
+    payload: WorkerPayload,
+}
+
+enum ResponseOutcome {
     ProfileLoaded {
         tp: String,
         intakes: Vec<String>,
@@ -65,27 +82,21 @@ enum WorkerResponse {
         group: String,
         save: bool,
     },
-    TimetableLoaded {
-        intake: String,
-        group: String,
-        week: String,
-        classes: Vec<ClassRow>,
-    },
-    ExamsLoaded {
-        intake: String,
-        exams: Vec<Exam>,
-    },
+    TimetableLoaded(Vec<ClassRow>),
+    ExamsLoaded(Vec<Exam>),
     WeekTimetableLoaded(CampusFetchResult),
     QuickLookupProfile {
-        tp: String,
         intake: String,
         group: String,
     },
-    QuickLookupExams {
-        intake: String,
-        exams: Vec<Exam>,
-    },
+    QuickLookupExams(Vec<Exam>),
     Error(String),
+}
+
+struct WorkerResponse {
+    request_id: RequestId,
+    key: RequestKey,
+    outcome: ResponseOutcome,
 }
 
 // ==============================================================================
@@ -163,6 +174,14 @@ struct App {
     status: String,
     loading: bool,
     pending_requests: u32,
+    next_request_id: RequestId,
+    latest_timetable_request: Option<RequestId>,
+    latest_exams_request: Option<RequestId>,
+    latest_profile_request: Option<RequestId>,
+    latest_campus_request: Option<RequestId>,
+    latest_lookup_request: Option<RequestId>,
+    desired_profile_key: Option<RequestKey>,
+    desired_lookup_key: Option<RequestKey>,
     spinner_idx: usize,
     should_quit: bool,
 
@@ -180,13 +199,22 @@ enum InputCallback {
 impl App {
     fn new(req_tx: Sender<WorkerRequest>) -> Self {
         let config = Config::load();
+        let mut app = Self::from_config(req_tx, config);
+        if !app.config.intake.is_empty() {
+            app.load_current_timetable();
+            app.load_current_exams();
+        }
+        app.sync_intake_selection();
+        app
+    }
+
+    fn from_config(req_tx: Sender<WorkerRequest>, config: Config) -> Self {
         let status = if config.tp.is_empty() {
             "No saved profile. Switch to [5] Profile to configure.".into()
         } else {
             format!("Loaded profile {} ({})", config.tp, config.intake)
         };
-
-        let mut app = Self {
+        Self {
             tab: if config.tp.is_empty() {
                 Tab::Profile
             } else {
@@ -205,7 +233,7 @@ impl App {
             campus_etag: None,
             campus_last_modified: None,
             campus_from_cache: false,
-            classroom_day: None, // Defaults to Today
+            classroom_day: None,
             block_filter: BlockFilter::All,
             duration_filter: DurationFilter::All,
             room_search: String::new(),
@@ -219,18 +247,18 @@ impl App {
             status,
             loading: false,
             pending_requests: 0,
+            next_request_id: 1,
+            latest_timetable_request: None,
+            latest_exams_request: None,
+            latest_profile_request: None,
+            latest_campus_request: None,
+            latest_lookup_request: None,
+            desired_profile_key: None,
+            desired_lookup_key: None,
             spinner_idx: 0,
             should_quit: false,
             req_tx,
-        };
-
-        if !app.config.intake.is_empty() {
-            app.load_current_timetable();
-            app.load_current_exams();
         }
-
-        app.sync_intake_selection();
-        app
     }
 
     fn sync_intake_selection(&mut self) {
@@ -267,11 +295,63 @@ impl App {
             .unwrap_or(&self.config.tp)
     }
 
-    fn dispatch(&mut self, req: WorkerRequest) {
-        if self.req_tx.send(req).is_ok() {
-            self.pending_requests += 1;
-            self.loading = true;
+    fn current_timetable_key(&self) -> RequestKey {
+        RequestKey::Timetable {
+            intake: self.active_intake().to_string(),
+            group: self.active_group().to_string(),
+            week: self.monday_of_offset().format("%Y-%m-%d").to_string(),
         }
+    }
+
+    fn current_exams_key(&self) -> RequestKey {
+        RequestKey::Exams {
+            intake: self.active_intake().to_string(),
+        }
+    }
+
+    fn dispatch(&mut self, key: RequestKey, payload: WorkerPayload) {
+        let request_id = self.next_request_id;
+        self.next_request_id = self.next_request_id.saturating_add(1);
+        let request = WorkerRequest {
+            request_id,
+            key: key.clone(),
+            payload,
+        };
+        if self.req_tx.send(request).is_err() {
+            self.status = "⚠ Worker channel closed; request was not sent".into();
+            self.loading = self.pending_requests > 0;
+            return;
+        }
+
+        match &key {
+            RequestKey::Timetable { .. } => self.latest_timetable_request = Some(request_id),
+            RequestKey::Exams { .. } => self.latest_exams_request = Some(request_id),
+            RequestKey::Profile { .. } => {
+                self.latest_profile_request = Some(request_id);
+                self.desired_profile_key = Some(key.clone());
+            }
+            RequestKey::Campus => self.latest_campus_request = Some(request_id),
+            RequestKey::QuickLookupProfile { .. } | RequestKey::QuickLookupExams { .. } => {
+                self.latest_lookup_request = Some(request_id);
+                self.desired_lookup_key = Some(key.clone());
+            }
+        }
+        self.pending_requests += 1;
+        self.loading = true;
+    }
+
+    fn begin_lookup(&mut self, query: String) {
+        self.classes.clear();
+        self.exams.clear();
+        let key = if query.to_uppercase().starts_with("TP") {
+            RequestKey::QuickLookupProfile { tp: query.clone() }
+        } else {
+            RequestKey::QuickLookupExams {
+                intake: query.to_uppercase(),
+            }
+        };
+        self.status = format!("Looking up {query}...");
+        self.dispatch(key, WorkerPayload::QuickLookup { query });
     }
 
     fn monday_of_offset(&self) -> NaiveDate {
@@ -306,12 +386,16 @@ impl App {
             return;
         }
 
+        self.classes.clear();
         self.status = format!("Fetching timetable for week {}...", week);
-        self.dispatch(WorkerRequest::FetchTimetable {
-            intake,
-            group,
-            week,
-        });
+        self.dispatch(
+            RequestKey::Timetable {
+                intake,
+                group,
+                week,
+            },
+            WorkerPayload::FetchTimetable,
+        );
     }
 
     fn load_current_exams(&mut self) {
@@ -319,8 +403,9 @@ impl App {
         if intake.is_empty() {
             return;
         }
+        self.exams.clear();
         self.status = format!("Fetching exams for {}...", intake);
-        self.dispatch(WorkerRequest::FetchExams { intake });
+        self.dispatch(RequestKey::Exams { intake }, WorkerPayload::FetchExams);
     }
 
     fn load_week_timetable(&mut self, force_refresh: bool) {
@@ -329,7 +414,10 @@ impl App {
         } else {
             "Loading university classroom schedules...".into()
         };
-        self.dispatch(WorkerRequest::FetchWeekTimetable { force_refresh });
+        self.dispatch(
+            RequestKey::Campus,
+            WorkerPayload::FetchWeekTimetable { force_refresh },
+        );
     }
 
     fn filtered_classes(&self) -> Vec<&ClassRow> {
@@ -351,6 +439,193 @@ impl App {
                 }
             })
             .collect()
+    }
+
+    fn latest_request_for(&self, key: &RequestKey) -> Option<RequestId> {
+        match key {
+            RequestKey::Profile { .. } => self.latest_profile_request,
+            RequestKey::Timetable { .. } => self.latest_timetable_request,
+            RequestKey::Exams { .. } => self.latest_exams_request,
+            RequestKey::Campus => self.latest_campus_request,
+            RequestKey::QuickLookupProfile { .. } | RequestKey::QuickLookupExams { .. } => {
+                self.latest_lookup_request
+            }
+        }
+    }
+
+    fn response_is_current(&self, request_id: RequestId, key: &RequestKey) -> bool {
+        if self.latest_request_for(key) != Some(request_id) {
+            return false;
+        }
+        match key {
+            RequestKey::Timetable { .. } => key == &self.current_timetable_key(),
+            RequestKey::Exams { .. } => key == &self.current_exams_key(),
+            RequestKey::Profile { .. } => self.desired_profile_key.as_ref() == Some(key),
+            RequestKey::Campus => true,
+            RequestKey::QuickLookupProfile { .. } | RequestKey::QuickLookupExams { .. } => {
+                self.desired_lookup_key.as_ref() == Some(key)
+            }
+        }
+    }
+
+    fn apply_response(&mut self, response: WorkerResponse) {
+        self.pending_requests = self.pending_requests.saturating_sub(1);
+        self.loading = self.pending_requests > 0;
+        let WorkerResponse {
+            request_id,
+            key,
+            outcome,
+        } = response;
+        let current = self.response_is_current(request_id, &key);
+
+        match (key.clone(), outcome) {
+            (
+                RequestKey::Profile { .. },
+                ResponseOutcome::ProfileLoaded {
+                    tp,
+                    intakes,
+                    selected_intake,
+                    group,
+                    save,
+                },
+            ) => {
+                if !current {
+                    return;
+                }
+                self.lookup = None;
+                self.config.tp = tp.clone();
+                self.config.intake = selected_intake.clone();
+                self.config.group = group;
+                self.config.available_intakes = intakes;
+                let save_result = if save { Some(self.config.save()) } else { None };
+                self.desired_profile_key = None;
+                self.latest_profile_request = None;
+                self.sync_intake_selection();
+                self.load_current_timetable();
+                self.load_current_exams();
+                self.status = match save_result {
+                    Some(Err(err)) => {
+                        format!("⚠ Loaded profile for {tp}, but config save failed: {err}")
+                    }
+                    _ => format!("Loaded profile for {tp} ({})", self.config.intake),
+                };
+            }
+            (
+                RequestKey::Timetable {
+                    intake,
+                    group,
+                    week,
+                },
+                ResponseOutcome::TimetableLoaded(classes),
+            ) => {
+                self.classes_cache.insert(
+                    TimetableKey {
+                        intake,
+                        group,
+                        week: week.clone(),
+                    },
+                    classes.clone(),
+                );
+                if current {
+                    self.latest_timetable_request = None;
+                    self.status = format!("Loaded {} classes for week {week}", classes.len());
+                    self.classes = classes;
+                    self.timetable_table_state
+                        .select(if self.classes.is_empty() {
+                            None
+                        } else {
+                            Some(0)
+                        });
+                }
+            }
+            (RequestKey::Exams { intake }, ResponseOutcome::ExamsLoaded(exams)) => {
+                if current {
+                    self.latest_exams_request = None;
+                    self.status = format!("Loaded {} exams for {intake}", exams.len());
+                    self.exams = exams;
+                    self.exams_table_state.select(if self.exams.is_empty() {
+                        None
+                    } else {
+                        Some(0)
+                    });
+                }
+            }
+            (RequestKey::Campus, ResponseOutcome::WeekTimetableLoaded(result)) => {
+                if current {
+                    self.latest_campus_request = None;
+                    let count = result.classes.len();
+                    let source = if result.from_cache { "cache" } else { "APU" };
+                    self.status = match &result.cache_error {
+                        Some(error) => format!(
+                            "Classroom schedule loaded from {source}: {count} classes; cache save failed: {error}"
+                        ),
+                        None => format!(
+                            "Classroom schedule loaded from {source}: {count} total classes across campus"
+                        ),
+                    };
+                    self.all_scheduled_classes = result.classes;
+                    self.campus_index = CampusIndex::build(&self.all_scheduled_classes);
+                    self.refresh_room_availabilities();
+                    self.campus_etag = result.etag;
+                    self.campus_last_modified = result.last_modified;
+                    self.campus_from_cache = result.from_cache;
+                    self.room_table_state.select(Some(0));
+                }
+            }
+            (
+                RequestKey::QuickLookupProfile { tp },
+                ResponseOutcome::QuickLookupProfile { intake, group },
+            ) => {
+                if current {
+                    self.desired_lookup_key = None;
+                    self.latest_lookup_request = None;
+                    self.status = format!("Lookup complete for {tp}: Intake {intake}");
+                    self.lookup = Some(LookupIdentity {
+                        tp: Some(tp),
+                        intake: intake.clone(),
+                        group,
+                    });
+                    self.tab = Tab::Timetable;
+                    self.load_current_timetable();
+                    self.load_current_exams();
+                }
+            }
+            (RequestKey::QuickLookupExams { intake }, ResponseOutcome::QuickLookupExams(exams)) => {
+                if current {
+                    self.desired_lookup_key = None;
+                    self.latest_lookup_request = None;
+                    self.status =
+                        format!("Lookup complete for intake {intake}: {} exams", exams.len());
+                    self.lookup = Some(LookupIdentity {
+                        tp: None,
+                        intake,
+                        group: String::new(),
+                    });
+                    self.exams = exams;
+                    self.exams_table_state.select(if self.exams.is_empty() {
+                        None
+                    } else {
+                        Some(0)
+                    });
+                    self.tab = Tab::Exams;
+                }
+            }
+            (_, ResponseOutcome::Error(message)) if current => {
+                self.status = format!("⚠ {message}");
+                if matches!(&key, RequestKey::Profile { .. }) {
+                    self.desired_profile_key = None;
+                    self.latest_profile_request = None;
+                }
+                if matches!(
+                    &key,
+                    RequestKey::QuickLookupProfile { .. } | RequestKey::QuickLookupExams { .. }
+                ) {
+                    self.desired_lookup_key = None;
+                    self.latest_lookup_request = None;
+                }
+            }
+            _ => {}
+        }
     }
 
     fn refresh_room_availabilities(&mut self) {
@@ -398,105 +673,90 @@ fn start_worker(req_rx: Receiver<WorkerRequest>, res_tx: Sender<WorkerResponse>)
         let portal = match PortalClient::new() {
             Ok(portal) => portal,
             Err(error) => {
-                let _ = res_tx.send(WorkerResponse::Error(format!(
-                    "Portal client error: {error}"
-                )));
+                let _ = res_tx.send(WorkerResponse {
+                    request_id: 0,
+                    key: RequestKey::Campus,
+                    outcome: ResponseOutcome::Error(format!("Portal client error: {error}")),
+                });
                 return;
             }
         };
 
-        while let Ok(req) = req_rx.recv() {
-            match req {
-                WorkerRequest::FetchProfile { tp, save } => match portal.profile(&tp) {
-                    Ok(profile) => {
-                        let selected = profile.intakes.last().cloned().unwrap_or_default();
-                        let _ = res_tx.send(WorkerResponse::ProfileLoaded {
-                            tp,
-                            intakes: profile.intakes,
-                            selected_intake: selected,
-                            group: profile.group,
-                            save,
-                        });
+        while let Ok(request) = req_rx.recv() {
+            let key = request.key.clone();
+            let outcome = match request.payload {
+                WorkerPayload::FetchProfile { save } => {
+                    let RequestKey::Profile { tp } = key else {
+                        unreachable!("profile payload requires a profile key");
+                    };
+                    match portal.profile(&tp) {
+                        Ok(profile) => {
+                            let selected = profile.intakes.last().cloned().unwrap_or_default();
+                            ResponseOutcome::ProfileLoaded {
+                                tp,
+                                intakes: profile.intakes,
+                                selected_intake: selected,
+                                group: profile.group,
+                                save,
+                            }
+                        }
+                        Err(error) => ResponseOutcome::Error(format!("Profile error: {error}")),
                     }
-                    Err(error) => {
-                        let _ =
-                            res_tx.send(WorkerResponse::Error(format!("Profile error: {error}")));
+                }
+                WorkerPayload::FetchTimetable => {
+                    let RequestKey::Timetable {
+                        intake,
+                        group,
+                        week,
+                    } = key
+                    else {
+                        unreachable!("timetable payload requires a timetable key");
+                    };
+                    match portal.timetable(&intake, &group, &week) {
+                        Ok(classes) => ResponseOutcome::TimetableLoaded(classes),
+                        Err(error) => ResponseOutcome::Error(format!("Timetable error: {error}")),
                     }
-                },
-                WorkerRequest::FetchTimetable {
-                    intake,
-                    group,
-                    week,
-                } => match portal.timetable(&intake, &group, &week) {
-                    Ok(classes) => {
-                        let _ = res_tx.send(WorkerResponse::TimetableLoaded {
-                            intake,
-                            group,
-                            week,
-                            classes,
-                        });
+                }
+                WorkerPayload::FetchExams => {
+                    let RequestKey::Exams { intake } = key else {
+                        unreachable!("exam payload requires an exam key");
+                    };
+                    match portal.exams(&intake) {
+                        Ok(exams) => ResponseOutcome::ExamsLoaded(exams),
+                        Err(error) => ResponseOutcome::Error(format!("Exam error: {error}")),
                     }
-                    Err(error) => {
-                        let _ =
-                            res_tx.send(WorkerResponse::Error(format!("Timetable error: {error}")));
-                    }
-                },
-                WorkerRequest::FetchExams { intake } => match portal.exams(&intake) {
-                    Ok(exams) => {
-                        let _ = res_tx.send(WorkerResponse::ExamsLoaded { intake, exams });
-                    }
-                    Err(error) => {
-                        let _ = res_tx.send(WorkerResponse::Error(format!("Exam error: {error}")));
-                    }
-                },
-                WorkerRequest::FetchWeekTimetable { force_refresh } => {
+                }
+                WorkerPayload::FetchWeekTimetable { force_refresh } => {
                     match portal.campus_schedule(force_refresh) {
-                        Ok(result) => {
-                            if let Some(cache_error) = &result.cache_error {
-                                let _ = res_tx.send(WorkerResponse::Error(format!(
-                                    "Classroom data loaded, but cache save failed: {cache_error}"
-                                )));
-                            }
-                            let _ = res_tx.send(WorkerResponse::WeekTimetableLoaded(result));
-                        }
+                        Ok(result) => ResponseOutcome::WeekTimetableLoaded(result),
                         Err(error) => {
-                            let _ = res_tx.send(WorkerResponse::Error(format!(
-                                "Classroom schedule error: {error}"
-                            )));
+                            ResponseOutcome::Error(format!("Classroom schedule error: {error}"))
                         }
                     }
                 }
-                WorkerRequest::QuickLookup { query } => {
-                    if query.to_uppercase().starts_with("TP") {
-                        match portal.profile(&query) {
-                            Ok(profile) => {
-                                let intake = profile.intakes.last().cloned().unwrap_or_default();
-                                let _ = res_tx.send(WorkerResponse::QuickLookupProfile {
-                                    tp: query,
-                                    intake,
-                                    group: profile.group,
-                                });
-                            }
-                            Err(error) => {
-                                let _ = res_tx
-                                    .send(WorkerResponse::Error(format!("Lookup error: {error}")));
+                WorkerPayload::QuickLookup { query } => match key {
+                    RequestKey::QuickLookupProfile { .. } => match portal.profile(&query) {
+                        Ok(profile) => {
+                            let intake = profile.intakes.last().cloned().unwrap_or_default();
+                            ResponseOutcome::QuickLookupProfile {
+                                intake,
+                                group: profile.group,
                             }
                         }
-                    } else {
-                        let intake = query.to_uppercase();
-                        match portal.exams(&intake) {
-                            Ok(exams) => {
-                                let _ =
-                                    res_tx.send(WorkerResponse::QuickLookupExams { intake, exams });
-                            }
-                            Err(error) => {
-                                let _ = res_tx
-                                    .send(WorkerResponse::Error(format!("Lookup error: {error}")));
-                            }
-                        }
-                    }
-                }
-            }
+                        Err(error) => ResponseOutcome::Error(format!("Lookup error: {error}")),
+                    },
+                    RequestKey::QuickLookupExams { .. } => match portal.exams(&query) {
+                        Ok(exams) => ResponseOutcome::QuickLookupExams(exams),
+                        Err(error) => ResponseOutcome::Error(format!("Lookup error: {error}")),
+                    },
+                    _ => unreachable!("lookup payload requires a lookup key"),
+                },
+            };
+            let _ = res_tx.send(WorkerResponse {
+                request_id: request.request_id,
+                key: request.key,
+                outcome,
+            });
         }
     });
 }
@@ -1504,104 +1764,7 @@ fn run(
 
     loop {
         while let Ok(res) = res_rx.try_recv() {
-            app.pending_requests = app.pending_requests.saturating_sub(1);
-            app.loading = app.pending_requests > 0;
-            match res {
-                WorkerResponse::ProfileLoaded {
-                    tp,
-                    intakes,
-                    selected_intake,
-                    group,
-                    save,
-                } => {
-                    app.lookup = None;
-                    app.config.tp = tp.clone();
-                    app.config.intake = selected_intake.clone();
-                    app.config.group = group;
-                    app.config.available_intakes = intakes;
-                    let save_result = if save { Some(app.config.save()) } else { None };
-                    app.sync_intake_selection();
-                    app.load_current_timetable();
-                    app.load_current_exams();
-                    app.status = match save_result {
-                        Some(Err(err)) => {
-                            format!("⚠ Loaded profile for {tp}, but config save failed: {err}")
-                        }
-                        _ => format!("Loaded profile for {tp} ({})", app.config.intake),
-                    };
-                }
-                WorkerResponse::TimetableLoaded {
-                    intake,
-                    group,
-                    week,
-                    classes,
-                } => {
-                    app.status = format!("Loaded {} classes for week {}", classes.len(), week);
-                    app.classes_cache.insert(
-                        TimetableKey {
-                            intake,
-                            group,
-                            week,
-                        },
-                        classes.clone(),
-                    );
-                    app.classes = classes;
-                    app.timetable_table_state.select(if app.classes.is_empty() {
-                        None
-                    } else {
-                        Some(0)
-                    });
-                }
-                WorkerResponse::ExamsLoaded { intake, exams } => {
-                    app.status = format!("Loaded {} exams for {}", exams.len(), intake);
-                    app.exams = exams;
-                    app.exams_table_state
-                        .select(if app.exams.is_empty() { None } else { Some(0) });
-                }
-                WorkerResponse::WeekTimetableLoaded(result) => {
-                    let count = result.classes.len();
-                    let source = if result.from_cache { "cache" } else { "APU" };
-                    app.status = format!(
-                        "Classroom schedule loaded from {source}: {count} total classes across campus"
-                    );
-                    app.all_scheduled_classes = result.classes;
-                    app.campus_index = CampusIndex::build(&app.all_scheduled_classes);
-                    app.refresh_room_availabilities();
-                    app.campus_etag = result.etag;
-                    app.campus_last_modified = result.last_modified;
-                    app.campus_from_cache = result.from_cache;
-                    app.room_table_state.select(Some(0));
-                }
-                WorkerResponse::QuickLookupProfile {
-                    tp, intake, group, ..
-                } => {
-                    app.status = format!("Lookup complete for {tp}: Intake {intake}");
-                    app.lookup = Some(LookupIdentity {
-                        tp: Some(tp),
-                        intake: intake.clone(),
-                        group,
-                    });
-                    app.tab = Tab::Timetable;
-                    app.load_current_timetable();
-                    app.load_current_exams();
-                }
-                WorkerResponse::QuickLookupExams { intake, exams } => {
-                    app.status =
-                        format!("Lookup complete for intake {intake}: {} exams", exams.len());
-                    app.lookup = Some(LookupIdentity {
-                        tp: None,
-                        intake,
-                        group: String::new(),
-                    });
-                    app.exams = exams;
-                    app.exams_table_state
-                        .select(if app.exams.is_empty() { None } else { Some(0) });
-                    app.tab = Tab::Exams;
-                }
-                WorkerResponse::Error(err) => {
-                    app.status = format!("⚠ {err}");
-                }
-            }
+            app.apply_response(res);
         }
 
         terminal.draw(|f| ui(f, &mut app))?;
@@ -1647,17 +1810,18 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                         InputCallback::SetTp => {
                             if !val.is_empty() {
                                 app.lookup = None;
+                                app.classes.clear();
+                                app.exams.clear();
                                 app.status = format!("Syncing profile for {}...", val);
-                                app.dispatch(WorkerRequest::FetchProfile {
-                                    tp: val,
-                                    save: true,
-                                });
+                                app.dispatch(
+                                    RequestKey::Profile { tp: val.clone() },
+                                    WorkerPayload::FetchProfile { save: true },
+                                );
                             }
                         }
                         InputCallback::QuickLookup => {
                             if !val.is_empty() {
-                                app.status = format!("Looking up {}...", val);
-                                app.dispatch(WorkerRequest::QuickLookup { query: val });
+                                app.begin_lookup(val);
                             }
                         }
                         InputCallback::ManualDate => {
@@ -1921,6 +2085,129 @@ mod tests {
     use campus::{next_classroom_day, parse_time_to_minutes, room_search_matches};
     use portal::parse_timetable_html;
 
+    fn test_app() -> (App, Receiver<WorkerRequest>) {
+        let (tx, rx) = mpsc::channel();
+        let app = App::from_config(
+            tx,
+            Config {
+                tp: "TPTEST".into(),
+                intake: "INTAKE-A".into(),
+                group: "G1".into(),
+                available_intakes: vec!["INTAKE-A".into(), "INTAKE-B".into()],
+            },
+        );
+        (app, rx)
+    }
+
+    fn class_row(module: &str) -> ClassRow {
+        ClassRow {
+            date: "Mon, 23-Nov-2026".into(),
+            time: "09:00 - 10:00".into(),
+            room: "E-05-01".into(),
+            loc: "APU CAMPUS".into(),
+            module: module.into(),
+            lecturer: "Test Lecturer".into(),
+            weekday: "Mon".into(),
+        }
+    }
+
+    fn exam(module: &str) -> Exam {
+        Exam {
+            end_date: Some("2026-12-01".into()),
+            since: Some("2026-12-01T09:00:00+08:00".into()),
+            until: Some("2026-12-01T10:00:00+08:00".into()),
+            module: Some(module.into()),
+            subject: Some("Test Subject".into()),
+            venue: Some("Test Venue".into()),
+            result_date: None,
+        }
+    }
+
+    #[test]
+    fn response_reducer_rejects_stale_timetable_but_keeps_keyed_cache() {
+        let (mut app, _rx) = test_app();
+        app.classes = vec![class_row("visible")];
+        app.latest_timetable_request = Some(1);
+        app.config.intake = "INTAKE-B".into();
+        let stale_key = RequestKey::Timetable {
+            intake: "INTAKE-A".into(),
+            group: "G1".into(),
+            week: "2026-11-23".into(),
+        };
+
+        app.apply_response(WorkerResponse {
+            request_id: 1,
+            key: stale_key.clone(),
+            outcome: ResponseOutcome::TimetableLoaded(vec![class_row("fresh")]),
+        });
+
+        assert_eq!(app.classes[0].module, "visible");
+        let RequestKey::Timetable {
+            intake,
+            group,
+            week,
+        } = stale_key
+        else {
+            panic!("expected timetable key");
+        };
+        assert_eq!(
+            app.classes_cache
+                .get(&TimetableKey {
+                    intake,
+                    group,
+                    week
+                })
+                .expect("stale response still populates its keyed cache")[0]
+                .module,
+            "fresh"
+        );
+    }
+
+    #[test]
+    fn response_reducer_rejects_stale_exams_after_intake_switch() {
+        let (mut app, _rx) = test_app();
+        app.exams = vec![exam("visible")];
+        app.latest_exams_request = Some(2);
+        app.config.intake = "INTAKE-B".into();
+
+        app.apply_response(WorkerResponse {
+            request_id: 2,
+            key: RequestKey::Exams {
+                intake: "INTAKE-A".into(),
+            },
+            outcome: ResponseOutcome::ExamsLoaded(vec![exam("stale")]),
+        });
+
+        assert_eq!(app.exams[0].module.as_deref(), Some("visible"));
+    }
+
+    #[test]
+    fn starting_new_timetable_request_clears_old_visible_rows() {
+        let (mut app, rx) = test_app();
+        app.classes = vec![class_row("old")];
+
+        app.load_current_timetable();
+
+        assert!(app.classes.is_empty());
+        assert!(app.loading);
+        let request = rx.recv().expect("timetable request");
+        assert!(matches!(request.key, RequestKey::Timetable { .. }));
+    }
+
+    #[test]
+    fn beginning_lookup_clears_stale_timetable_and_exam_rows() {
+        let (mut app, rx) = test_app();
+        app.classes = vec![class_row("old")];
+        app.exams = vec![exam("old")];
+
+        app.begin_lookup("INTLOOK".into());
+
+        assert!(app.classes.is_empty());
+        assert!(app.exams.is_empty());
+        let request = rx.recv().expect("lookup request");
+        assert!(matches!(request.payload, WorkerPayload::QuickLookup { .. }));
+    }
+
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).expect("valid test date")
     }
@@ -1991,7 +2278,7 @@ mod tests {
     #[test]
     fn lookup_identity_overrides_profile_identity_for_data_views() {
         let (tx, _rx) = mpsc::channel();
-        let mut app = App::new(tx);
+        let mut app = App::from_config(tx, Config::default());
 
         app.lookup = Some(LookupIdentity {
             tp: Some("TP999999".into()),
