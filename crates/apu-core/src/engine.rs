@@ -3,10 +3,13 @@ use crate::{
     config::ConfigStore,
     daily::{build_daily_snapshot, ApuClock, ClassEvent},
     error::Result,
-    portal::{ClassRow, Exam, PortalClient, ProfileData},
+    portal::{CampusFetchResult, ClassRow, Exam, PortalClient, ProfileData},
 };
 use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnginePaths {
@@ -18,6 +21,7 @@ pub(crate) trait PortalSource: Send + Sync {
     fn profile(&self, tp: &str) -> Result<ProfileData>;
     fn timetable(&self, intake: &str, group: &str, week: &str) -> Result<Vec<ClassRow>>;
     fn exams(&self, intake: &str) -> Result<Vec<Exam>>;
+    fn campus_schedule(&self, cache_dir: &Path, force_refresh: bool) -> Result<CampusFetchResult>;
 }
 
 impl PortalSource for PortalClient {
@@ -31,6 +35,10 @@ impl PortalSource for PortalClient {
 
     fn exams(&self, intake: &str) -> Result<Vec<Exam>> {
         PortalClient::exams(self, intake)
+    }
+
+    fn campus_schedule(&self, cache_dir: &Path, force_refresh: bool) -> Result<CampusFetchResult> {
+        PortalClient::campus_schedule_in(self, cache_dir, force_refresh)
     }
 }
 
@@ -64,9 +72,7 @@ impl Engine {
     }
 
     pub fn sync_profile(&self, tp: &str) -> Result<ProfileData> {
-        self.portal
-            .profile(tp)
-            .map_err(|_| anyhow::anyhow!("sync APU profile failed"))
+        self.portal.profile(tp)
     }
 
     pub fn cached_timetable(
@@ -93,10 +99,7 @@ impl Engine {
         group: &str,
         week: &str,
     ) -> Result<TimetableSnapshot> {
-        let classes = self
-            .portal
-            .timetable(intake, group, week)
-            .map_err(|_| anyhow::anyhow!("refresh APU timetable failed"))?;
+        let classes = self.portal.timetable(intake, group, week)?;
         let refreshed_at = ApuClock::now();
         self.cache.write(
             &self.cache.timetable_path(intake, group, week),
@@ -125,10 +128,7 @@ impl Engine {
     }
 
     pub fn refresh_exams(&self, intake: &str) -> Result<ExamSnapshot> {
-        let exams = self
-            .portal
-            .exams(intake)
-            .map_err(|_| anyhow::anyhow!("refresh APU exams failed"))?;
+        let exams = self.portal.exams(intake)?;
         let refreshed_at = ApuClock::now();
         self.cache
             .write(&self.cache.exams_path(intake), refreshed_at, &exams)?;
@@ -138,6 +138,11 @@ impl Engine {
             from_cache: false,
             stale: false,
         })
+    }
+
+    /// Fetches the weekly campus schedule using the engine's injected cache directory.
+    pub fn campus_schedule(&self, force_refresh: bool) -> Result<CampusFetchResult> {
+        self.portal.campus_schedule(self.cache.dir(), force_refresh)
     }
 
     pub fn next_class(
@@ -192,7 +197,8 @@ mod tests {
     use crate::{
         cache::{ExamSnapshot, TimetableSnapshot},
         daily::{ApuClock, ClassEvent},
-        portal::{ClassRow, Exam, ProfileData},
+        error::CoreError,
+        portal::{CampusFetchResult, ClassRow, Exam, ProfileData},
         Config,
     };
     use chrono::{DateTime, FixedOffset, TimeZone};
@@ -230,6 +236,7 @@ mod tests {
         timetable_calls: Arc<Mutex<Vec<TimetableCall>>>,
         exam_calls: Arc<Mutex<Vec<String>>>,
         profile_calls: Arc<Mutex<Vec<String>>>,
+        campus_calls: Arc<Mutex<Vec<(PathBuf, bool)>>>,
     }
 
     impl SyntheticPortal {
@@ -249,6 +256,7 @@ mod tests {
                 timetable_calls: Arc::new(Mutex::new(Vec::new())),
                 exam_calls: Arc::new(Mutex::new(Vec::new())),
                 profile_calls: Arc::new(Mutex::new(Vec::new())),
+                campus_calls: Arc::new(Mutex::new(Vec::new())),
             }
         }
     }
@@ -260,7 +268,7 @@ mod tests {
                 .expect("profile call lock")
                 .push(tp.to_owned());
             if self.failed_profile.load(Ordering::SeqCst) {
-                anyhow::bail!("synthetic profile failure");
+                return Err(CoreError::Network);
             }
             Ok(ProfileData {
                 intakes: self.profile_intakes.clone(),
@@ -288,7 +296,7 @@ mod tests {
                 .expect("failed weeks lock")
                 .contains(week)
             {
-                anyhow::bail!("synthetic timetable failure");
+                return Err(CoreError::Network);
             }
             Ok(self.timetables.get(week).cloned().unwrap_or_default())
         }
@@ -299,9 +307,28 @@ mod tests {
                 .expect("exam call lock")
                 .push(intake.into());
             if self.failed_exams.load(Ordering::SeqCst) {
-                anyhow::bail!("synthetic exam failure");
+                Err(CoreError::Network)
+            } else {
+                Ok(self.exams.clone())
             }
-            Ok(self.exams.clone())
+        }
+
+        fn campus_schedule(
+            &self,
+            cache_dir: &Path,
+            force_refresh: bool,
+        ) -> crate::error::Result<CampusFetchResult> {
+            self.campus_calls
+                .lock()
+                .expect("campus call lock")
+                .push((cache_dir.to_owned(), force_refresh));
+            Ok(CampusFetchResult {
+                classes: Vec::new(),
+                etag: None,
+                last_modified: None,
+                from_cache: true,
+                cache_error: None,
+            })
         }
     }
 
@@ -518,7 +545,7 @@ mod tests {
             .next_class(&config(), apu_time(2026, 11, 23, 12, 0))
             .expect_err("missing current week must be an error");
 
-        assert_eq!(error.to_string(), "refresh APU timetable failed");
+        assert_eq!(error, CoreError::Network);
         assert_eq!(
             *calls.lock().expect("timetable calls"),
             vec![call(CURRENT_WEEK)]
@@ -551,7 +578,7 @@ mod tests {
             .next_class(&config, apu_time(2026, 11, 23, 12, 0))
             .expect_err("failed current refresh must not fall back to next week");
 
-        assert_eq!(error.to_string(), "refresh APU timetable failed");
+        assert_eq!(error, CoreError::Network);
         assert_eq!(
             *calls.lock().expect("timetable calls"),
             vec![call(CURRENT_WEEK)]
@@ -572,10 +599,26 @@ mod tests {
             .next_class(&config(), apu_time(2026, 11, 23, 12, 0))
             .expect_err("missing next week must be an error");
 
-        assert_eq!(error.to_string(), "refresh APU timetable failed");
+        assert_eq!(error, CoreError::Network);
         assert_eq!(
             *calls.lock().expect("timetable calls"),
             vec![call(CURRENT_WEEK), call(NEXT_WEEK)]
+        );
+    }
+
+    #[test]
+    fn engine_campus_schedule_uses_the_injected_cache_directory() {
+        let source = SyntheticPortal::new(HashMap::new());
+        let campus_calls = Arc::clone(&source.campus_calls);
+        let (engine, dir, _calls) = test_engine(source);
+
+        let result = engine.campus_schedule(false).expect("campus schedule");
+
+        assert!(result.classes.is_empty());
+        assert!(result.from_cache);
+        assert_eq!(
+            *campus_calls.lock().expect("campus calls"),
+            vec![(dir.paths().cache_dir, false)]
         );
     }
 
@@ -600,7 +643,10 @@ mod tests {
             .expect("create config directory");
         fs::write(&dir.paths().config_path, b"{not-json").expect("write corrupt config");
 
-        assert!(engine.load_config().is_err());
+        assert_eq!(
+            engine.load_config().expect_err("corrupt config"),
+            CoreError::Parse
+        );
     }
 
     #[test]

@@ -1,0 +1,5 @@
+[bindings.kotlin]
+package_name = "com.bdhackers.aputui.engine"
+cdylib_name = "apu_ffi"
+android = true
+generate_immutable_records = true

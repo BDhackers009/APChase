@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [workspace]
-members = ["crates/apu-core"]
-default-members = [".", "crates/apu-core"]
+members = ["crates/apu-core", "crates/apu-ffi"]
+default-members = [".", "crates/apu-core", "crates/apu-ffi"]
 
 [dependencies]
 apu-core = { path = "crates/apu-core" }
@@ -31,3 +31,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[profile.android-release]
+inherits = "release"
+panic = "unwind"

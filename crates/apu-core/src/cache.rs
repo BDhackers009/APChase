@@ -3,7 +3,6 @@ use crate::{
     error::Result,
     portal::{ClassRow, Exam},
 };
-use anyhow::Context;
 use chrono::{DateTime, Duration, FixedOffset};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
@@ -50,6 +49,10 @@ impl CacheStore {
         Self { cache_dir }
     }
 
+    pub(crate) fn dir(&self) -> &Path {
+        &self.cache_dir
+    }
+
     pub(crate) fn timetable_path(&self, intake: &str, group: &str, week: &str) -> PathBuf {
         self.cache_dir.join(format!(
             "timetable-v{CACHE_VERSION}-{}-{}-{}.json",
@@ -73,7 +76,7 @@ impl CacheStore {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(anyhow::anyhow!("read APU snapshot cache")),
+            Err(_) => return Err(crate::error::CoreError::Cache),
         };
         let Ok(text) = String::from_utf8(bytes) else {
             return Ok(None);
@@ -95,8 +98,8 @@ impl CacheStore {
             fetched_at,
             data,
         };
-        let bytes = serde_json::to_vec(&stored).context("serialize APU snapshot cache")?;
-        atomic_write(path, &bytes).map_err(|_| anyhow::anyhow!("write APU snapshot cache"))
+        let bytes = serde_json::to_vec(&stored).map_err(|_| crate::error::CoreError::Parse)?;
+        atomic_write(path, &bytes).map_err(|_| crate::error::CoreError::Cache)
     }
 }
 
@@ -301,8 +304,12 @@ mod tests {
         fs::write(path, bytes).expect("write test snapshot");
     }
 
-    fn assert_safe_error(error: &anyhow::Error, server: &MockServer) {
-        let message = error.to_string();
+    fn assert_safe_error(error: &crate::error::CoreError, server: &MockServer) {
+        let message = error.message();
+        assert!(matches!(
+            error,
+            crate::error::CoreError::Network | crate::error::CoreError::Parse
+        ));
         assert!(!message.contains(INTAKE), "error exposed intake: {message}");
         assert!(!message.contains(GROUP), "error exposed group: {message}");
         assert!(!message.contains(WEEK), "error exposed week: {message}");
@@ -391,6 +398,7 @@ mod tests {
             .expect_err("failed refresh must return an error");
 
         assert_safe_error(&error, &server);
+        assert_eq!(error, crate::error::CoreError::Network);
         assert_eq!(fs::read(&path).expect("read preserved snapshot"), original);
         let cached = portal
             .cached_timetable(&cache, INTAKE, GROUP, WEEK)
@@ -474,6 +482,8 @@ mod tests {
 
         assert_safe_error(&timetable_error, &server);
         assert_safe_error(&exams_error, &server);
+        assert_eq!(timetable_error, crate::error::CoreError::Network);
+        assert_eq!(exams_error, crate::error::CoreError::Network);
         assert_eq!(
             fs::read(&timetable_path).expect("read corrupt timetable"),
             b"{not-json"
@@ -556,6 +566,7 @@ mod tests {
             .expect_err("failed refresh must return an error");
 
         assert_safe_error(&error, &server);
+        assert_eq!(error, crate::error::CoreError::Network);
         assert_eq!(fs::read(&path).expect("read preserved snapshot"), original);
         let cached = portal
             .cached_exams(&cache, INTAKE)
@@ -622,6 +633,8 @@ mod tests {
 
         assert_safe_error(&timetable_error, &server);
         assert_safe_error(&exams_error, &server);
+        assert_eq!(timetable_error, crate::error::CoreError::Parse);
+        assert_eq!(exams_error, crate::error::CoreError::Parse);
         assert_eq!(
             fs::read(&timetable_path).expect("read timetable"),
             original_timetable

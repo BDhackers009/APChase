@@ -1,0 +1,26 @@
+[package]
+name = "apu-ffi"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+apu-core = { path = "../apu-core" }
+chrono = "0.4"
+uniffi = "=0.32.2"
+
+[build-dependencies]
+uniffi = { version = "=0.32.2", features = ["build"] }
+
+[lints.rust]
+unexpected_cfgs = "warn"
+
+[lints.clippy]
+correctness = "deny"
+suspicious = "warn"
+style = "warn"
+complexity = "warn"
+perf = "warn"

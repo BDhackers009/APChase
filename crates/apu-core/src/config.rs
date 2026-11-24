@@ -36,10 +36,9 @@ impl ConfigStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Config::default());
             }
-            Err(_) => anyhow::bail!("read APU TUI configuration failed"),
+            Err(_) => return Err(crate::error::CoreError::Config),
         };
-        serde_json::from_str(&text)
-            .map_err(|_| anyhow::anyhow!("parse APU TUI configuration failed"))
+        serde_json::from_str(&text).map_err(|_| crate::error::CoreError::Parse)
     }
 
     pub fn load(&self) -> Config {
@@ -47,12 +46,13 @@ impl ConfigStore {
     }
 
     pub fn save(&self, config: &Config) -> Result<()> {
-        let bytes = serde_json::to_vec_pretty(config).context("serialize APU TUI configuration")?;
-        atomic_write(&self.path, &bytes).context("save APU TUI configuration")
+        let bytes =
+            serde_json::to_vec_pretty(config).map_err(|_| crate::error::CoreError::Parse)?;
+        atomic_write(&self.path, &bytes).map_err(|_| crate::error::CoreError::Config)
     }
 }
 
-pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -162,7 +162,10 @@ mod tests {
         fs::write(&path, b"{not-json").expect("write corrupt config");
         let store = ConfigStore::new(path);
 
-        assert!(store.load_result().is_err());
+        assert_eq!(
+            store.load_result().expect_err("corrupt config"),
+            crate::error::CoreError::Parse
+        );
         assert_eq!(store.load(), Config::default());
 
         fs::remove_dir_all(dir).expect("remove test directory");
@@ -175,7 +178,12 @@ mod tests {
         let path = dir.join("config.json");
         fs::create_dir(&path).expect("create directory at config path");
 
-        assert!(ConfigStore::new(path).load_result().is_err());
+        assert_eq!(
+            ConfigStore::new(path)
+                .load_result()
+                .expect_err("unreadable config"),
+            crate::error::CoreError::Config
+        );
 
         fs::remove_dir_all(dir).expect("remove test directory");
     }

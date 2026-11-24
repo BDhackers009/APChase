@@ -1,7 +1,7 @@
 use crate::{
     cache::{is_stale, CacheStore, ExamSnapshot, TimetableSnapshot},
     daily::ApuClock,
-    error::Result,
+    error::{CoreError, Result},
 };
 use anyhow::Context;
 use apu_core::config::atomic_write;
@@ -13,7 +13,12 @@ use reqwest::{
     },
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::{fs, path::PathBuf, thread, time::Duration as StdDuration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    thread,
+    time::Duration as StdDuration,
+};
 
 const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 const APSPACE_ORIGIN: &str = "https://apspace.apu.edu.my";
@@ -121,7 +126,7 @@ impl PortalClient {
         let client = Client::builder()
             .timeout(StdDuration::from_secs(15))
             .build()
-            .context("build APU portal HTTP client")?;
+            .map_err(|_| CoreError::Network)?;
         Ok(Self::with_endpoints(
             client,
             TIMETABLE_ENDPOINT,
@@ -148,7 +153,8 @@ impl PortalClient {
             tp.to_lowercase()
         );
         let data: ProfileResponse =
-            get_json_with_retry(&self.client, &url, &portal_headers(), &self.retry_policy)?;
+            get_json_with_retry(&self.client, &url, &portal_headers(), &self.retry_policy)
+                .map_err(CoreError::from_anyhow)?;
         let intakes = data
             .intake_history
             .map(|history| history.data)
@@ -158,7 +164,7 @@ impl PortalClient {
             .and_then(|group| group.data)
             .unwrap_or_else(|| "G1".into());
         if intakes.is_empty() {
-            anyhow::bail!("no intake history found for {tp}");
+            return Err(CoreError::Parse);
         }
         Ok(ProfileData { intakes, group })
     }
@@ -168,12 +174,11 @@ impl PortalClient {
             "{}?Week={week}&Intake={intake}&Intake_Group={group}&print_request=print_tt",
             self.timetable_endpoint
         );
-        let response = get_with_retry(&self.client, &url, &portal_headers(), &self.retry_policy)?;
-        let html = response
+        let response = get_with_retry(&self.client, &url, &portal_headers(), &self.retry_policy)
+            .map_err(CoreError::from_anyhow)?
             .error_for_status()
-            .context("fetch APU timetable")?
-            .text()
-            .context("read APU timetable response")?;
+            .map_err(|_| CoreError::Network)?;
+        let html = response.text().map_err(|_| CoreError::Network)?;
         parse_timetable_html(&html)
     }
 
@@ -207,9 +212,7 @@ impl PortalClient {
         group: &str,
         week: &str,
     ) -> Result<TimetableSnapshot> {
-        let classes = self
-            .timetable(intake, group, week)
-            .map_err(|_| anyhow::anyhow!("refresh APU timetable failed"))?;
+        let classes = self.timetable(intake, group, week)?;
         let refreshed_at = ApuClock::now();
         cache.write(
             &cache.timetable_path(intake, group, week),
@@ -229,7 +232,8 @@ impl PortalClient {
         let mut headers = portal_headers();
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
         let exams: Vec<Exam> =
-            get_json_with_retry(&self.client, &url, &headers, &self.retry_policy)?;
+            get_json_with_retry(&self.client, &url, &headers, &self.retry_policy)
+                .map_err(CoreError::from_anyhow)?;
         Ok(exams)
     }
 
@@ -251,9 +255,7 @@ impl PortalClient {
     /// Fetches and atomically replaces the durable exam snapshot.
     /// Fetch or parse failure leaves the existing snapshot untouched.
     pub fn refresh_exams(&self, cache: &CacheStore, intake: &str) -> Result<ExamSnapshot> {
-        let exams = self
-            .exams(intake)
-            .map_err(|_| anyhow::anyhow!("refresh APU exams failed"))?;
+        let exams = self.exams(intake)?;
         let refreshed_at = ApuClock::now();
         cache.write(&cache.exams_path(intake), refreshed_at, &exams)?;
         Ok(ExamSnapshot {
@@ -268,10 +270,19 @@ impl PortalClient {
         let cache_dir = dirs::cache_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("apu-tui");
+        self.campus_schedule_in(&cache_dir, force_refresh)
+    }
+
+    /// Fetches the weekly campus schedule, storing its cache in `cache_dir`.
+    pub fn campus_schedule_in(
+        &self,
+        cache_dir: &Path,
+        force_refresh: bool,
+    ) -> Result<CampusFetchResult> {
         let week_mon = monday_of_current_week().format("%Y-%m-%d").to_string();
         let cache_path = cache_dir.join(format!("weektimetable-{week_mon}.json"));
 
-        cleanup_old_caches(&cache_dir, &cache_path);
+        cleanup_old_caches(cache_dir, &cache_path);
 
         if !force_refresh && cache_path.exists() {
             if let Ok(text) = fs::read_to_string(&cache_path) {
@@ -296,9 +307,10 @@ impl PortalClient {
         );
         headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip, deflate"));
         headers.insert("x-refresh", HeaderValue::from_static(""));
-        let response = get_with_retry(&self.client, CAMPUS_URL, &headers, &self.retry_policy)?
+        let response = get_with_retry(&self.client, CAMPUS_URL, &headers, &self.retry_policy)
+            .map_err(CoreError::from_anyhow)?
             .error_for_status()
-            .context("fetch APU campus schedule")?;
+            .map_err(|_| CoreError::Network)?;
         let etag = response
             .headers()
             .get("etag")
@@ -309,20 +321,19 @@ impl PortalClient {
             .get("last-modified")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let bytes = response
-            .bytes()
-            .context("read APU campus schedule response")?;
-        let text = decode_campus_payload(&bytes)?;
+        let bytes = response.bytes().map_err(|_| CoreError::Network)?;
+        let text = decode_campus_payload(&bytes);
         let classes = parse_campus_json(&text)?;
         if classes.is_empty() {
-            anyhow::bail!("APU campus schedule returned an empty list");
+            return Err(CoreError::Parse);
         }
 
-        let cache_error = serde_json::to_vec(&classes)
-            .context("serialize APU campus schedule cache")
-            .and_then(|bytes| atomic_write(&cache_path, &bytes))
-            .err()
-            .map(|error| error.to_string());
+        let cache_error = match serde_json::to_vec(&classes) {
+            Ok(bytes) => atomic_write(&cache_path, &bytes)
+                .err()
+                .map(|_| CoreError::Cache.message().to_owned()),
+            Err(_) => Some(CoreError::Parse.message().to_owned()),
+        };
 
         Ok(CampusFetchResult {
             classes,
@@ -371,7 +382,7 @@ fn cleanup_old_caches(cache_dir: &std::path::Path, current_path: &std::path::Pat
     }
 }
 
-fn decode_campus_payload(bytes: &[u8]) -> Result<String> {
+fn decode_campus_payload(bytes: &[u8]) -> String {
     use std::io::Read;
 
     let mut decoder = flate2::read::GzDecoder::new(bytes);
@@ -379,25 +390,24 @@ fn decode_campus_payload(bytes: &[u8]) -> Result<String> {
     if decoder.read_to_string(&mut decompressed).is_ok()
         && decompressed.trim_start().starts_with('[')
     {
-        return Ok(decompressed);
+        decompressed
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
     }
-    Ok(String::from_utf8_lossy(bytes).into_owned())
 }
 
 fn parse_campus_json(text: &str) -> Result<Vec<ScheduledClass>> {
     if text.trim_start().starts_with('<') {
-        anyhow::bail!("APU campus schedule returned XML instead of JSON");
+        return Err(CoreError::Parse);
     }
     match serde_json::from_str::<Vec<ScheduledClass>>(text) {
         Ok(classes) => Ok(classes),
-        Err(original_error) => match serde_json::from_str::<Vec<serde_json::Value>>(text) {
+        Err(_) => match serde_json::from_str::<Vec<serde_json::Value>>(text) {
             Ok(raw) => Ok(raw
                 .into_iter()
                 .filter_map(|value| serde_json::from_value(value).ok())
                 .collect()),
-            Err(_) => Err(anyhow::anyhow!(
-                "parse APU campus schedule JSON: {original_error}"
-            )),
+            Err(_) => Err(CoreError::Parse),
         },
     }
 }
@@ -407,7 +417,7 @@ fn get_with_retry(
     url: &str,
     headers: &HeaderMap,
     policy: &RetryPolicy,
-) -> Result<Response> {
+) -> anyhow::Result<Response> {
     let mut retries = 0;
     loop {
         match client.get(url).headers(headers.clone()).send() {
@@ -448,7 +458,7 @@ fn get_json_with_retry<T: DeserializeOwned>(
     url: &str,
     headers: &HeaderMap,
     policy: &RetryPolicy,
-) -> Result<T> {
+) -> anyhow::Result<T> {
     let response = get_with_retry(client, url, headers, policy)?
         .error_for_status()
         .with_context(|| format!("request {url}"))?;
@@ -480,14 +490,14 @@ struct IntakeGroup {
 pub fn parse_timetable_html(html: &str) -> Result<Vec<ClassRow>> {
     let lowercase = html.to_ascii_lowercase();
     if !lowercase.contains("<table") {
-        anyhow::bail!("APU timetable response did not contain a table");
+        return Err(CoreError::Parse);
     }
     let has_expected_header = ["date", "time", "lecturer"]
         .iter()
         .all(|keyword| lowercase.contains(keyword))
         && (lowercase.contains("classroom") || lowercase.contains("room"));
     if !has_expected_header {
-        anyhow::bail!("APU timetable table did not contain the expected columns");
+        return Err(CoreError::Parse);
     }
 
     let mut rows = Vec::new();
@@ -577,9 +587,11 @@ pub fn parse_timetable_html(html: &str) -> Result<Vec<ClassRow>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{get_json_with_retry, RetryPolicy};
+    use super::{get_json_with_retry, monday_of_current_week, PortalClient, RetryPolicy};
+    use apu_core::portal::ScheduledClass;
     use reqwest::blocking::Client;
     use std::{
+        fs,
         io::{Read, Write},
         net::TcpListener,
         sync::{
@@ -587,8 +599,33 @@ mod tests {
             Arc,
         },
         thread::{self, JoinHandle},
-        time::Duration,
+        time::{Duration, SystemTime, UNIX_EPOCH},
     };
+
+    struct TestDir(std::path::PathBuf);
+
+    impl TestDir {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system clock is after the Unix epoch")
+                .as_nanos();
+            let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "apu-portal-campus-test-{}-{nonce}-{sequence}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&path).expect("create test directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn spawn_server(
         responses: Vec<(u16, &'static str)>,
@@ -739,6 +776,50 @@ mod tests {
                 .expect_err("XML must remain an error");
 
         assert!(!error.to_string().contains("synthetic-private-detail"));
+    }
+
+    #[test]
+    fn campus_schedule_in_uses_only_the_injected_cache_directory() {
+        let dir = TestDir::new();
+        let current_name = format!(
+            "weektimetable-{}.json",
+            monday_of_current_week().format("%Y-%m-%d")
+        );
+        let classes = vec![ScheduledClass {
+            intake: None,
+            modid: Some("TEST".into()),
+            module_name: Some("Test Module".into()),
+            day: Some("MON".into()),
+            location: Some("APU".into()),
+            room: Some("E-05-01".into()),
+            lecturer: Some("Synthetic Lecturer".into()),
+            time_from: Some("09:00 AM".into()),
+            time_to: Some("10:00 AM".into()),
+            time_from_iso: None,
+            time_to_iso: None,
+        }];
+        fs::write(
+            dir.0.join(&current_name),
+            serde_json::to_vec(&classes).expect("serialize campus cache"),
+        )
+        .expect("write current campus cache");
+        fs::write(dir.0.join("weektimetable-2000-01-03.json"), b"[]")
+            .expect("write old campus cache");
+        let client = PortalClient::new().expect("portal client");
+
+        let result = client
+            .campus_schedule_in(&dir.0, false)
+            .expect("cached campus schedule");
+
+        assert_eq!(result.classes.len(), 1);
+        assert_eq!(result.classes[0].room.as_deref(), Some("E-05-01"));
+        assert_eq!(
+            result.classes[0].module_name.as_deref(),
+            Some("Test Module")
+        );
+        assert!(result.from_cache);
+        assert!(dir.0.join(current_name).exists());
+        assert!(!dir.0.join("weektimetable-2000-01-03.json").exists());
     }
 
     #[test]

@@ -1,0 +1,180 @@
+namespace apu_engine {};
+
+// Timestamp fields use RFC3339 strings. Optional portal values stay optional.
+// Room status values: vacant_all_day, vacant_now, occupied_now, unknown.
+// Room block values: all, block_a through block_e, spine, auditorium, labs.
+// Room duration values: all, min_1_hour, min_2_hours, min_3_hours, rest_of_day.
+
+interface EngineError {
+    string code();
+    string message();
+};
+
+dictionary EngineConfig {
+    string tp;
+    string intake;
+    string group;
+    sequence<string> available_intakes;
+};
+
+dictionary Profile {
+    sequence<string> intakes;
+    string group;
+};
+
+dictionary TimetableClass {
+    string date;
+    string time;
+    string room;
+    string loc;
+    string module;
+    string lecturer;
+    string weekday;
+};
+
+dictionary Exam {
+    string? end_date;
+    string? since;
+    string? until;
+    string? module;
+    string? subject;
+    string? venue;
+    string? result_date;
+};
+
+dictionary TimetableSnapshot {
+    sequence<TimetableClass> classes;
+    string refreshed_at;
+    boolean from_cache;
+    boolean stale;
+};
+
+dictionary ExamSnapshot {
+    sequence<Exam> exams;
+    string refreshed_at;
+    boolean from_cache;
+    boolean stale;
+};
+
+dictionary CampusClass {
+    string? intake;
+    string? modid;
+    string? module_name;
+    string? day;
+    string? location;
+    string? room;
+    string? lecturer;
+    string? time_from;
+    string? time_to;
+    string? time_from_iso;
+    string? time_to_iso;
+};
+
+dictionary CampusSnapshot {
+    sequence<CampusClass> classes;
+    string? etag;
+    string? last_modified;
+    boolean from_cache;
+    string? cache_error;
+};
+
+dictionary Freshness {
+    string? timetable;
+    string? exams;
+};
+
+dictionary ClassEvent {
+    string start;
+    string end;
+    string room;
+    string module;
+    string lecturer;
+};
+
+dictionary ExamEvent {
+    string starts_at;
+    boolean date_only;
+    string time_label;
+    string module;
+    string subject;
+    string venue;
+};
+
+dictionary DailySnapshot {
+    ClassEvent? next_class;
+    sequence<ClassEvent> today_classes;
+    ExamEvent? next_exam;
+    u32 unknown_exams;
+    i64? timetable_age_seconds;
+    i64? exam_age_seconds;
+};
+
+dictionary RoomClass {
+    u32 start_min;
+    u32 end_min;
+    string module;
+    string lecturer;
+};
+
+dictionary RoomAvailability {
+    string room;
+    string status;
+    u32? until_min;
+    u32? duration_minutes;
+    string? current_module;
+    string? lecturer;
+    sequence<RoomClass> classes;
+};
+
+interface ApuEngine {
+    [Throws=EngineError]
+    constructor(string config_dir, string cache_dir);
+
+    [Throws=EngineError]
+    EngineConfig load_config();
+
+    [Throws=EngineError]
+    void save_config(EngineConfig config);
+
+    [Throws=EngineError]
+    Profile sync_profile(string tp);
+
+    [Throws=EngineError]
+    TimetableSnapshot? cached_timetable(string intake, string group, string week);
+
+    [Throws=EngineError]
+    TimetableSnapshot refresh_timetable(string intake, string group, string week);
+
+    [Throws=EngineError]
+    ExamSnapshot? cached_exams(string intake);
+
+    [Throws=EngineError]
+    ExamSnapshot refresh_exams(string intake);
+
+    [Throws=EngineError]
+    CampusSnapshot campus_schedule(boolean force_refresh);
+
+    [Throws=EngineError]
+    DailySnapshot daily_snapshot(
+        sequence<TimetableClass> classes,
+        sequence<Exam> exams,
+        string week,
+        string now,
+        Freshness freshness
+    );
+
+    [Throws=EngineError]
+    sequence<RoomAvailability> room_availabilities(
+        string day,
+        u32 now_minute,
+        string block,
+        string duration,
+        string query
+    );
+
+    [Throws=EngineError]
+    ClassEvent? next_class(string now);
+
+    [Throws=EngineError]
+    void close();
+};

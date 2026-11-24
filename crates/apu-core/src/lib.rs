@@ -13,4 +13,5 @@ pub use campus::{BlockFilter, CampusIndex, DurationFilter, RoomAvailability, Roo
 pub use config::{Config, ConfigStore};
 pub use daily::{build_daily_snapshot, parse_exam, ApuClock, ClassEvent};
 pub use engine::{Engine, EnginePaths};
+pub use error::{CoreError, Result};
 pub use portal::{CampusFetchResult, ClassRow, Exam, PortalClient, ProfileData, ScheduledClass};
