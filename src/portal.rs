@@ -1,0 +1,588 @@
+use crate::config::atomic_write;
+use anyhow::{Context, Result};
+use chrono::{Datelike, Duration, Local, NaiveDate};
+use reqwest::{
+    blocking::{Client, Response},
+    header::{
+        HeaderMap, HeaderValue, ACCEPT, ACCEPT_ENCODING, ORIGIN, REFERER, RETRY_AFTER, USER_AGENT,
+    },
+};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::{fs, path::PathBuf, thread, time::Duration as StdDuration};
+
+const USER_AGENT_VALUE: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
+const APSPACE_ORIGIN: &str = "https://apspace.apu.edu.my";
+const APSPACE_REFERER: &str = "https://apspace.apu.edu.my/";
+const CAMPUS_URL: &str = "https://s3-ap-southeast-1.amazonaws.com/open-ws/weektimetable";
+
+#[derive(Clone, Debug)]
+pub(crate) struct ClassRow {
+    pub(crate) date: String,
+    pub(crate) time: String,
+    pub(crate) room: String,
+    pub(crate) loc: String,
+    pub(crate) module: String,
+    pub(crate) lecturer: String,
+    pub(crate) weekday: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Exam {
+    #[serde(default, rename = "endDate")]
+    pub(crate) end_date: Option<String>,
+    #[serde(default)]
+    pub(crate) since: Option<String>,
+    #[serde(default)]
+    pub(crate) until: Option<String>,
+    #[serde(default)]
+    pub(crate) module: Option<String>,
+    #[serde(default, rename = "subjectDescription")]
+    pub(crate) subject: Option<String>,
+    #[serde(default)]
+    pub(crate) venue: Option<String>,
+    #[serde(default, rename = "resultDate")]
+    pub(crate) result_date: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct ScheduledClass {
+    #[serde(default, rename = "INTAKE")]
+    pub(crate) intake: Option<String>,
+    #[serde(default, rename = "MODID")]
+    pub(crate) modid: Option<String>,
+    #[serde(default, rename = "MODULE_NAME")]
+    pub(crate) module_name: Option<String>,
+    #[serde(default, rename = "DAY")]
+    pub(crate) day: Option<String>,
+    #[serde(default, rename = "LOCATION")]
+    pub(crate) location: Option<String>,
+    #[serde(default, rename = "ROOM")]
+    pub(crate) room: Option<String>,
+    #[serde(default, rename = "LECTURER", alias = "NAME")]
+    pub(crate) lecturer: Option<String>,
+    #[serde(default, rename = "TIME_FROM")]
+    pub(crate) time_from: Option<String>,
+    #[serde(default, rename = "TIME_TO")]
+    pub(crate) time_to: Option<String>,
+    #[serde(default, rename = "TIME_FROM_ISO")]
+    pub(crate) time_from_iso: Option<String>,
+    #[serde(default, rename = "TIME_TO_ISO")]
+    pub(crate) time_to_iso: Option<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ProfileData {
+    pub(crate) intakes: Vec<String>,
+    pub(crate) group: String,
+}
+
+#[derive(Debug)]
+pub(crate) struct CampusFetchResult {
+    pub(crate) classes: Vec<ScheduledClass>,
+    pub(crate) etag: Option<String>,
+    pub(crate) last_modified: Option<String>,
+    pub(crate) from_cache: bool,
+    pub(crate) cache_error: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RetryPolicy {
+    pub(crate) max_retries: u32,
+    pub(crate) base_delay: StdDuration,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            max_retries: 2,
+            base_delay: StdDuration::from_millis(300),
+        }
+    }
+}
+
+pub(crate) struct PortalClient {
+    client: Client,
+    retry_policy: RetryPolicy,
+}
+
+impl PortalClient {
+    pub(crate) fn new() -> Result<Self> {
+        let client = Client::builder()
+            .timeout(StdDuration::from_secs(15))
+            .build()
+            .context("build APU portal HTTP client")?;
+        Ok(Self {
+            client,
+            retry_policy: RetryPolicy::default(),
+        })
+    }
+
+    pub(crate) fn profile(&self, tp: &str) -> Result<ProfileData> {
+        let url = format!(
+            "https://s3-ap-southeast-1.amazonaws.com/apspace-user-settings-sync/{}",
+            tp.to_lowercase()
+        );
+        let data: ProfileResponse =
+            get_json_with_retry(&self.client, &url, &portal_headers(), &self.retry_policy)?;
+        let intakes = data
+            .intake_history
+            .map(|history| history.data)
+            .unwrap_or_default();
+        let group = data
+            .intake_group
+            .and_then(|group| group.data)
+            .unwrap_or_else(|| "G1".into());
+        if intakes.is_empty() {
+            anyhow::bail!("no intake history found for {tp}");
+        }
+        Ok(ProfileData { intakes, group })
+    }
+
+    pub(crate) fn timetable(&self, intake: &str, group: &str, week: &str) -> Result<Vec<ClassRow>> {
+        let url = format!(
+            "https://api.apiit.edu.my/timetable-print/index.php?Week={week}&Intake={intake}&Intake_Group={group}&print_request=print_tt"
+        );
+        let response = get_with_retry(&self.client, &url, &portal_headers(), &self.retry_policy)?;
+        let html = response
+            .error_for_status()
+            .context("fetch APU timetable")?
+            .text()
+            .context("read APU timetable response")?;
+        Ok(parse_timetable_html(&html))
+    }
+
+    pub(crate) fn exams(&self, intake: &str) -> Result<Vec<Exam>> {
+        let url = format!("https://api.apiit.edu.my/examination/{intake}");
+        let mut headers = portal_headers();
+        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+        let mut exams: Vec<Exam> =
+            get_json_with_retry(&self.client, &url, &headers, &self.retry_policy)?;
+        exams.sort_by(|left, right| {
+            let left_date = left.since.as_ref().or(left.end_date.as_ref());
+            let right_date = right.since.as_ref().or(right.end_date.as_ref());
+            left_date.cmp(&right_date)
+        });
+        Ok(exams)
+    }
+
+    pub(crate) fn campus_schedule(&self, force_refresh: bool) -> Result<CampusFetchResult> {
+        let cache_dir = dirs::cache_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("apu-tui");
+        let week_mon = monday_of_current_week().format("%Y-%m-%d").to_string();
+        let cache_path = cache_dir.join(format!("weektimetable-{week_mon}.json"));
+
+        cleanup_old_caches(&cache_dir, &cache_path);
+
+        if !force_refresh && cache_path.exists() {
+            if let Ok(text) = fs::read_to_string(&cache_path) {
+                if let Ok(classes) = serde_json::from_str::<Vec<ScheduledClass>>(&text) {
+                    if !classes.is_empty() {
+                        return Ok(CampusFetchResult {
+                            classes,
+                            etag: None,
+                            last_modified: None,
+                            from_cache: true,
+                            cache_error: None,
+                        });
+                    }
+                }
+            }
+        }
+
+        let mut headers = portal_headers();
+        headers.insert(
+            ACCEPT,
+            HeaderValue::from_static("application/json, text/plain, */*"),
+        );
+        headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip, deflate"));
+        headers.insert("x-refresh", HeaderValue::from_static(""));
+        let response = get_with_retry(&self.client, CAMPUS_URL, &headers, &self.retry_policy)?
+            .error_for_status()
+            .context("fetch APU campus schedule")?;
+        let etag = response
+            .headers()
+            .get("etag")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let last_modified = response
+            .headers()
+            .get("last-modified")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let bytes = response
+            .bytes()
+            .context("read APU campus schedule response")?;
+        let text = decode_campus_payload(&bytes)?;
+        let classes = parse_campus_json(&text)?;
+        if classes.is_empty() {
+            anyhow::bail!("APU campus schedule returned an empty list");
+        }
+
+        let cache_error = serde_json::to_vec(&classes)
+            .context("serialize APU campus schedule cache")
+            .and_then(|bytes| atomic_write(&cache_path, &bytes))
+            .err()
+            .map(|error| error.to_string());
+
+        Ok(CampusFetchResult {
+            classes,
+            etag,
+            last_modified,
+            from_cache: false,
+            cache_error,
+        })
+    }
+}
+
+fn portal_headers() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
+    headers.insert(ORIGIN, HeaderValue::from_static(APSPACE_ORIGIN));
+    headers.insert(REFERER, HeaderValue::from_static(APSPACE_REFERER));
+    headers
+}
+
+fn monday_of_current_week() -> NaiveDate {
+    let today = Local::now().date_naive();
+    let days_from_monday = today.weekday().num_days_from_monday() as i64;
+    today - Duration::days(days_from_monday)
+}
+
+fn cleanup_old_caches(cache_dir: &std::path::Path, current_path: &std::path::Path) {
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return;
+    };
+    let current_name = current_path.file_name().and_then(|name| name.to_str());
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if name.starts_with("weektimetable-")
+            && name.ends_with(".json")
+            && Some(name) != current_name
+        {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn decode_campus_payload(bytes: &[u8]) -> Result<String> {
+    use std::io::Read;
+
+    let mut decoder = flate2::read::GzDecoder::new(bytes);
+    let mut decompressed = String::new();
+    if decoder.read_to_string(&mut decompressed).is_ok()
+        && decompressed.trim_start().starts_with('[')
+    {
+        return Ok(decompressed);
+    }
+    Ok(String::from_utf8_lossy(bytes).into_owned())
+}
+
+fn parse_campus_json(text: &str) -> Result<Vec<ScheduledClass>> {
+    if text.trim_start().starts_with('<') {
+        anyhow::bail!(
+            "APU campus schedule returned XML: {}",
+            text.chars().take(80).collect::<String>()
+        );
+    }
+    match serde_json::from_str::<Vec<ScheduledClass>>(text) {
+        Ok(classes) => Ok(classes),
+        Err(original_error) => match serde_json::from_str::<Vec<serde_json::Value>>(text) {
+            Ok(raw) => Ok(raw
+                .into_iter()
+                .filter_map(|value| serde_json::from_value(value).ok())
+                .collect()),
+            Err(_) => Err(anyhow::anyhow!(
+                "parse APU campus schedule JSON: {original_error}"
+            )),
+        },
+    }
+}
+
+fn get_with_retry(
+    client: &Client,
+    url: &str,
+    headers: &HeaderMap,
+    policy: &RetryPolicy,
+) -> Result<Response> {
+    let mut retries = 0;
+    loop {
+        match client.get(url).headers(headers.clone()).send() {
+            Ok(response) if response.status().is_server_error() => {
+                if retries >= policy.max_retries {
+                    return Ok(response);
+                }
+                let delay = retry_after(response.headers())
+                    .unwrap_or_else(|| policy.base_delay * 2_u32.saturating_pow(retries));
+                drop(response);
+                thread::sleep(delay);
+                retries += 1;
+            }
+            Ok(response) => return Ok(response),
+            Err(error) if retries < policy.max_retries && is_transient_error(&error) => {
+                thread::sleep(policy.base_delay * 2_u32.saturating_pow(retries));
+                retries += 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+fn is_transient_error(error: &reqwest::Error) -> bool {
+    error.is_timeout() || error.is_connect()
+}
+
+fn retry_after(headers: &HeaderMap) -> Option<StdDuration> {
+    headers
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(StdDuration::from_secs)
+}
+
+fn get_json_with_retry<T: DeserializeOwned>(
+    client: &Client,
+    url: &str,
+    headers: &HeaderMap,
+    policy: &RetryPolicy,
+) -> Result<T> {
+    let response = get_with_retry(client, url, headers, policy)?
+        .error_for_status()
+        .with_context(|| format!("request {url}"))?;
+    response
+        .json::<T>()
+        .with_context(|| format!("decode JSON response from {url}"))
+}
+
+#[derive(Deserialize)]
+struct ProfileResponse {
+    #[serde(rename = "intakeHistory")]
+    intake_history: Option<IntakeHistory>,
+    #[serde(rename = "intakeGroup")]
+    intake_group: Option<IntakeGroup>,
+}
+
+#[derive(Deserialize)]
+struct IntakeHistory {
+    #[serde(default)]
+    data: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct IntakeGroup {
+    #[serde(default)]
+    data: Option<String>,
+}
+
+pub(crate) fn parse_timetable_html(html: &str) -> Vec<ClassRow> {
+    let mut rows = Vec::new();
+    let mut rest = html;
+
+    while let Some(tr_start) = rest.find("<tr") {
+        rest = &rest[tr_start..];
+        let tr_end = match rest.find("</tr>") {
+            Some(end) => end,
+            None => break,
+        };
+        let tr_content = &rest[..tr_end];
+        rest = &rest[tr_end + 5..];
+
+        let mut cells = Vec::new();
+        let mut td_rest = tr_content;
+        while let Some(td_start) = td_rest.find("<td") {
+            td_rest = &td_rest[td_start..];
+            if let Some(gt) = td_rest.find('>') {
+                td_rest = &td_rest[gt + 1..];
+                if let Some(td_end) = td_rest.find("</td>") {
+                    let raw = &td_rest[..td_end];
+                    let mut clean = String::new();
+                    let mut in_tag = false;
+                    for character in raw.chars() {
+                        match character {
+                            '<' => in_tag = true,
+                            '>' => in_tag = false,
+                            _ if !in_tag => clean.push(character),
+                            _ => {}
+                        }
+                    }
+                    cells.push(
+                        clean
+                            .replace("&amp;", "&")
+                            .replace("&nbsp;", " ")
+                            .replace('\n', " ")
+                            .trim()
+                            .to_string(),
+                    );
+                    td_rest = &td_rest[td_end + 5..];
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+
+        if cells.len() == 6 {
+            let date_raw = &cells[0];
+            let time_raw = &cells[1];
+            if date_raw.to_uppercase().contains("DATE") || time_raw.to_uppercase().contains("TIME")
+            {
+                continue;
+            }
+            let weekday = if date_raw.contains("Mon") {
+                "Mon"
+            } else if date_raw.contains("Tue") {
+                "Tue"
+            } else if date_raw.contains("Wed") {
+                "Wed"
+            } else if date_raw.contains("Thu") {
+                "Thu"
+            } else if date_raw.contains("Fri") {
+                "Fri"
+            } else if date_raw.contains("Sat") {
+                "Sat"
+            } else if date_raw.contains("Sun") {
+                "Sun"
+            } else {
+                "???"
+            };
+            rows.push(ClassRow {
+                date: cells[0].clone(),
+                time: cells[1].clone(),
+                room: cells[2].clone(),
+                loc: cells[3].clone(),
+                module: cells[4].clone(),
+                lecturer: cells[5].clone(),
+                weekday: weekday.into(),
+            });
+        }
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{get_json_with_retry, RetryPolicy};
+    use reqwest::blocking::Client;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        },
+        thread::{self, JoinHandle},
+        time::Duration,
+    };
+
+    fn spawn_server(
+        responses: Vec<(u16, &'static str)>,
+    ) -> (String, Arc<AtomicUsize>, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind synthetic server");
+        let address = listener.local_addr().expect("server address");
+        let count = Arc::new(AtomicUsize::new(0));
+        let server_count = Arc::clone(&count);
+        let handle = thread::spawn(move || {
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().expect("accept request");
+                server_count.fetch_add(1, Ordering::SeqCst);
+                let mut buffer = [0_u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let reason = match status {
+                    200 => "OK",
+                    400 => "Bad Request",
+                    404 => "Not Found",
+                    503 => "Service Unavailable",
+                    _ => "Error",
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .expect("write synthetic response");
+            }
+        });
+        (format!("http://{address}"), count, handle)
+    }
+
+    fn fast_policy() -> RetryPolicy {
+        RetryPolicy {
+            max_retries: 2,
+            base_delay: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn non_2xx_with_valid_json_is_an_error() {
+        let (url, count, handle) = spawn_server(vec![(400, "[]")]);
+        let client = Client::new();
+        let result = get_json_with_retry::<Vec<serde_json::Value>>(
+            &client,
+            &url,
+            &Default::default(),
+            &fast_policy(),
+        );
+        assert!(result.is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        handle.join().expect("server thread");
+    }
+
+    #[test]
+    fn empty_exam_array_is_valid_empty_data() {
+        let (url, count, handle) = spawn_server(vec![(200, "[]")]);
+        let client = Client::new();
+        let result = get_json_with_retry::<Vec<serde_json::Value>>(
+            &client,
+            &url,
+            &Default::default(),
+            &fast_policy(),
+        );
+        assert_eq!(
+            result.expect("empty array is valid"),
+            Vec::<serde_json::Value>::new()
+        );
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        handle.join().expect("server thread");
+    }
+
+    #[test]
+    fn transient_503_then_200_succeeds_within_retry_bound() {
+        let (url, count, handle) = spawn_server(vec![(503, "{}"), (200, "[]")]);
+        let client = Client::new();
+        let result = get_json_with_retry::<Vec<serde_json::Value>>(
+            &client,
+            &url,
+            &Default::default(),
+            &fast_policy(),
+        );
+        assert!(result.is_ok());
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+        handle.join().expect("server thread");
+    }
+
+    #[test]
+    fn permanent_404_is_not_retried() {
+        let (url, count, handle) = spawn_server(vec![(404, "[]")]);
+        let client = Client::new();
+        let result = get_json_with_retry::<Vec<serde_json::Value>>(
+            &client,
+            &url,
+            &Default::default(),
+            &fast_policy(),
+        );
+        assert!(result.is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        handle.join().expect("server thread");
+    }
+
+    #[test]
+    fn client_construction_does_not_disable_tls_verification() {
+        let source = include_str!("portal.rs");
+        let forbidden = ["danger_accept", "_invalid_certs"].concat();
+        assert!(!source.contains(&forbidden));
+    }
+}

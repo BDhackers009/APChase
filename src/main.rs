@@ -1,9 +1,11 @@
 mod config;
+mod portal;
 
 use anyhow::Result;
 use chrono::{Datelike, Duration, Local, NaiveDate, Timelike, Weekday};
 use config::Config;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use portal::{CampusFetchResult, ClassRow, Exam, PortalClient, ScheduledClass};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -14,94 +16,12 @@ use ratatui::{
     },
     DefaultTerminal, Frame,
 };
-use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
-    fs,
-    path::PathBuf,
     sync::mpsc::{self, Receiver, Sender},
     thread,
     time::{Duration as StdDuration, Instant},
 };
-
-// ==============================================================================
-// Data Models
-// ==============================================================================
-
-#[derive(Clone, Debug)]
-struct ClassRow {
-    date: String,
-    time: String,
-    room: String,
-    loc: String,
-    module: String,
-    lecturer: String,
-    weekday: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Exam {
-    #[serde(default, rename = "endDate")]
-    end_date: Option<String>,
-    #[serde(default)]
-    since: Option<String>,
-    #[serde(default)]
-    until: Option<String>,
-    #[serde(default)]
-    module: Option<String>,
-    #[serde(default, rename = "subjectDescription")]
-    subject: Option<String>,
-    #[serde(default)]
-    venue: Option<String>,
-    #[serde(default, rename = "resultDate")]
-    result_date: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ScheduledClass {
-    #[serde(default, rename = "INTAKE")]
-    pub intake: Option<String>,
-    #[serde(default, rename = "MODID")]
-    pub modid: Option<String>,
-    #[serde(default, rename = "MODULE_NAME")]
-    pub module_name: Option<String>,
-    #[serde(default, rename = "DAY")]
-    pub day: Option<String>,
-    #[serde(default, rename = "LOCATION")]
-    pub location: Option<String>,
-    #[serde(default, rename = "ROOM")]
-    pub room: Option<String>,
-    #[serde(default, rename = "LECTURER", alias = "NAME")]
-    pub lecturer: Option<String>,
-    #[serde(default, rename = "TIME_FROM")]
-    pub time_from: Option<String>,
-    #[serde(default, rename = "TIME_TO")]
-    pub time_to: Option<String>,
-    #[serde(default, rename = "TIME_FROM_ISO")]
-    pub time_from_iso: Option<String>,
-    #[serde(default, rename = "TIME_TO_ISO")]
-    pub time_to_iso: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ProfileResponse {
-    #[serde(rename = "intakeHistory")]
-    intake_history: Option<IntakeHistory>,
-    #[serde(rename = "intakeGroup")]
-    intake_group: Option<IntakeGroup>,
-}
-
-#[derive(Deserialize)]
-struct IntakeHistory {
-    #[serde(default)]
-    data: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct IntakeGroup {
-    #[serde(default)]
-    data: Option<String>,
-}
 
 // ==============================================================================
 // Classroom Finder Logic & Enums
@@ -270,7 +190,7 @@ enum WorkerResponse {
         intake: String,
         exams: Vec<Exam>,
     },
-    WeekTimetableLoaded(Vec<ScheduledClass>),
+    WeekTimetableLoaded(CampusFetchResult),
     QuickLookupProfile {
         tp: String,
         intake: String,
@@ -333,6 +253,9 @@ struct App {
 
     // Classroom Finder
     all_scheduled_classes: Vec<ScheduledClass>,
+    campus_etag: Option<String>,
+    campus_last_modified: Option<String>,
+    campus_from_cache: bool,
     classroom_day: Option<Weekday>,
     block_filter: BlockFilter,
     duration_filter: DurationFilter,
@@ -390,6 +313,9 @@ impl App {
             week_offset: 0,
             day_filter: None,
             all_scheduled_classes: vec![],
+            campus_etag: None,
+            campus_last_modified: None,
+            campus_from_cache: false,
             classroom_day: None, // Defaults to Today
             block_filter: BlockFilter::All,
             duration_filter: DurationFilter::All,
@@ -869,37 +795,39 @@ fn exam_time_label(since: Option<&str>, until: Option<&str>) -> String {
 
 fn start_worker(req_rx: Receiver<WorkerRequest>, res_tx: Sender<WorkerResponse>) {
     thread::spawn(move || {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(StdDuration::from_secs(15))
-            .danger_accept_invalid_certs(true)
-            .build()
-            .unwrap_or_else(|_| reqwest::blocking::Client::new());
+        let portal = match PortalClient::new() {
+            Ok(portal) => portal,
+            Err(error) => {
+                let _ = res_tx.send(WorkerResponse::Error(format!(
+                    "Portal client error: {error}"
+                )));
+                return;
+            }
+        };
 
         while let Ok(req) = req_rx.recv() {
             match req {
-                WorkerRequest::FetchProfile { tp, save } => {
-                    match fetch_profile_sync(&client, &tp) {
-                        Ok((intakes, group)) => {
-                            let selected = intakes.last().cloned().unwrap_or_default();
-                            let _ = res_tx.send(WorkerResponse::ProfileLoaded {
-                                tp,
-                                intakes,
-                                selected_intake: selected,
-                                group,
-                                save,
-                            });
-                        }
-                        Err(e) => {
-                            let _ =
-                                res_tx.send(WorkerResponse::Error(format!("Profile error: {e}")));
-                        }
+                WorkerRequest::FetchProfile { tp, save } => match portal.profile(&tp) {
+                    Ok(profile) => {
+                        let selected = profile.intakes.last().cloned().unwrap_or_default();
+                        let _ = res_tx.send(WorkerResponse::ProfileLoaded {
+                            tp,
+                            intakes: profile.intakes,
+                            selected_intake: selected,
+                            group: profile.group,
+                            save,
+                        });
                     }
-                }
+                    Err(error) => {
+                        let _ =
+                            res_tx.send(WorkerResponse::Error(format!("Profile error: {error}")));
+                    }
+                },
                 WorkerRequest::FetchTimetable {
                     intake,
                     group,
                     week,
-                } => match fetch_timetable_sync(&client, &intake, &group, &week) {
+                } => match portal.timetable(&intake, &group, &week) {
                     Ok(classes) => {
                         let _ = res_tx.send(WorkerResponse::TimetableLoaded {
                             intake,
@@ -908,56 +836,62 @@ fn start_worker(req_rx: Receiver<WorkerRequest>, res_tx: Sender<WorkerResponse>)
                             classes,
                         });
                     }
-                    Err(e) => {
-                        let _ = res_tx.send(WorkerResponse::Error(format!("Timetable error: {e}")));
+                    Err(error) => {
+                        let _ =
+                            res_tx.send(WorkerResponse::Error(format!("Timetable error: {error}")));
                     }
                 },
-                WorkerRequest::FetchExams { intake } => match fetch_exams_sync(&client, &intake) {
+                WorkerRequest::FetchExams { intake } => match portal.exams(&intake) {
                     Ok(exams) => {
                         let _ = res_tx.send(WorkerResponse::ExamsLoaded { intake, exams });
                     }
-                    Err(e) => {
-                        let _ = res_tx.send(WorkerResponse::Error(format!("Exam error: {e}")));
+                    Err(error) => {
+                        let _ = res_tx.send(WorkerResponse::Error(format!("Exam error: {error}")));
                     }
                 },
                 WorkerRequest::FetchWeekTimetable { force_refresh } => {
-                    match fetch_weekntimetable_sync(&client, force_refresh) {
-                        Ok(list) => {
-                            let _ = res_tx.send(WorkerResponse::WeekTimetableLoaded(list));
+                    match portal.campus_schedule(force_refresh) {
+                        Ok(result) => {
+                            if let Some(cache_error) = &result.cache_error {
+                                let _ = res_tx.send(WorkerResponse::Error(format!(
+                                    "Classroom data loaded, but cache save failed: {cache_error}"
+                                )));
+                            }
+                            let _ = res_tx.send(WorkerResponse::WeekTimetableLoaded(result));
                         }
-                        Err(e) => {
+                        Err(error) => {
                             let _ = res_tx.send(WorkerResponse::Error(format!(
-                                "Classroom schedule error: {e}"
+                                "Classroom schedule error: {error}"
                             )));
                         }
                     }
                 }
                 WorkerRequest::QuickLookup { query } => {
                     if query.to_uppercase().starts_with("TP") {
-                        match fetch_profile_sync(&client, &query) {
-                            Ok((intakes, group)) => {
-                                let intake = intakes.last().cloned().unwrap_or_default();
+                        match portal.profile(&query) {
+                            Ok(profile) => {
+                                let intake = profile.intakes.last().cloned().unwrap_or_default();
                                 let _ = res_tx.send(WorkerResponse::QuickLookupProfile {
                                     tp: query,
                                     intake,
-                                    group,
+                                    group: profile.group,
                                 });
                             }
-                            Err(e) => {
+                            Err(error) => {
                                 let _ = res_tx
-                                    .send(WorkerResponse::Error(format!("Lookup error: {e}")));
+                                    .send(WorkerResponse::Error(format!("Lookup error: {error}")));
                             }
                         }
                     } else {
                         let intake = query.to_uppercase();
-                        match fetch_exams_sync(&client, &intake) {
+                        match portal.exams(&intake) {
                             Ok(exams) => {
                                 let _ =
                                     res_tx.send(WorkerResponse::QuickLookupExams { intake, exams });
                             }
-                            Err(e) => {
+                            Err(error) => {
                                 let _ = res_tx
-                                    .send(WorkerResponse::Error(format!("Lookup error: {e}")));
+                                    .send(WorkerResponse::Error(format!("Lookup error: {error}")));
                             }
                         }
                     }
@@ -965,289 +899,6 @@ fn start_worker(req_rx: Receiver<WorkerRequest>, res_tx: Sender<WorkerResponse>)
             }
         }
     });
-}
-
-fn fetch_profile_sync(
-    client: &reqwest::blocking::Client,
-    tp: &str,
-) -> Result<(Vec<String>, String)> {
-    let url = format!(
-        "https://s3-ap-southeast-1.amazonaws.com/apspace-user-settings-sync/{}",
-        tp.to_lowercase()
-    );
-    let res = client
-        .get(&url)
-        .header("Origin", "https://apspace.apu.edu.my")
-        .header("Referer", "https://apspace.apu.edu.my/")
-        .send()?;
-
-    let data: ProfileResponse = res.json()?;
-    let intakes = data.intake_history.map(|h| h.data).unwrap_or_default();
-    let group = data
-        .intake_group
-        .and_then(|g| g.data)
-        .unwrap_or_else(|| "G1".into());
-
-    if intakes.is_empty() {
-        anyhow::bail!("No intake history found for {tp}");
-    }
-    Ok((intakes, group))
-}
-
-fn fetch_timetable_sync(
-    client: &reqwest::blocking::Client,
-    intake: &str,
-    group: &str,
-    week: &str,
-) -> Result<Vec<ClassRow>> {
-    let url = format!(
-        "https://api.apiit.edu.my/timetable-print/index.php?Week={}&Intake={}&Intake_Group={}&print_request=print_tt",
-        week, intake, group
-    );
-    let html = client
-        .get(&url)
-        .header("Referer", "https://apspace.apu.edu.my/")
-        .send()?
-        .text()?;
-
-    Ok(parse_timetable_html(&html))
-}
-
-fn parse_timetable_html(html: &str) -> Vec<ClassRow> {
-    let mut rows = Vec::new();
-    let mut rest = html;
-
-    while let Some(tr_start) = rest.find("<tr") {
-        rest = &rest[tr_start..];
-        let tr_end = match rest.find("</tr>") {
-            Some(end) => end,
-            None => break,
-        };
-        let tr_content = &rest[..tr_end];
-        rest = &rest[tr_end + 5..];
-
-        let mut cells = Vec::new();
-        let mut td_rest = tr_content;
-
-        while let Some(td_start) = td_rest.find("<td") {
-            td_rest = &td_rest[td_start..];
-            if let Some(gt) = td_rest.find('>') {
-                td_rest = &td_rest[gt + 1..];
-                if let Some(td_end) = td_rest.find("</td>") {
-                    let raw = &td_rest[..td_end];
-
-                    let mut clean = String::new();
-                    let mut in_tag = false;
-                    for c in raw.chars() {
-                        match c {
-                            '<' => in_tag = true,
-                            '>' => in_tag = false,
-                            _ if !in_tag => clean.push(c),
-                            _ => {}
-                        }
-                    }
-                    let cleaned = clean
-                        .replace("&amp;", "&")
-                        .replace("&nbsp;", " ")
-                        .replace('\n', " ")
-                        .trim()
-                        .to_string();
-
-                    cells.push(cleaned);
-                    td_rest = &td_rest[td_end + 5..];
-                } else {
-                    break;
-                }
-            } else {
-                break;
-            }
-        }
-
-        if cells.len() == 6 {
-            let date_raw = &cells[0];
-            let time_raw = &cells[1];
-
-            if date_raw.to_uppercase().contains("DATE") || time_raw.to_uppercase().contains("TIME")
-            {
-                continue;
-            }
-
-            let weekday = if date_raw.contains("Mon") {
-                "Mon".into()
-            } else if date_raw.contains("Tue") {
-                "Tue".into()
-            } else if date_raw.contains("Wed") {
-                "Wed".into()
-            } else if date_raw.contains("Thu") {
-                "Thu".into()
-            } else if date_raw.contains("Fri") {
-                "Fri".into()
-            } else if date_raw.contains("Sat") {
-                "Sat".into()
-            } else if date_raw.contains("Sun") {
-                "Sun".into()
-            } else {
-                "???".into()
-            };
-
-            rows.push(ClassRow {
-                date: cells[0].clone(),
-                time: cells[1].clone(),
-                room: cells[2].clone(),
-                loc: cells[3].clone(),
-                module: cells[4].clone(),
-                lecturer: cells[5].clone(),
-                weekday,
-            });
-        }
-    }
-
-    rows
-}
-
-fn fetch_exams_sync(client: &reqwest::blocking::Client, intake: &str) -> Result<Vec<Exam>> {
-    let url = format!("https://api.apiit.edu.my/examination/{}", intake);
-    let mut exams: Vec<Exam> = client
-        .get(&url)
-        .header("Accept", "application/json")
-        .header("Origin", "https://apspace.apu.edu.my")
-        .header("Referer", "https://apspace.apu.edu.my/")
-        .send()?
-        .json()?;
-
-    exams.sort_by(|a, b| {
-        let a_date = a.since.as_ref().or(a.end_date.as_ref());
-        let b_date = b.since.as_ref().or(b.end_date.as_ref());
-        a_date.cmp(&b_date)
-    });
-
-    Ok(exams)
-}
-
-fn fetch_weekntimetable_sync(
-    client: &reqwest::blocking::Client,
-    force_refresh: bool,
-) -> Result<Vec<ScheduledClass>> {
-    // Disk cache (valid for current calendar week)
-    let cache_dir = dirs::cache_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("apu-tui");
-    let _ = fs::create_dir_all(&cache_dir);
-
-    let today = Local::now().date_naive();
-    let days_from_mon = today.weekday().num_days_from_monday() as i64;
-    let week_mon = (today - Duration::days(days_from_mon))
-        .format("%Y-%m-%d")
-        .to_string();
-    let cache_path = cache_dir.join(format!("weektimetable-{week_mon}.json"));
-
-    // Clean up old cache files from previous weeks
-    if let Ok(entries) = fs::read_dir(&cache_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if let Some(filename) = path.file_name().and_then(|n| n.to_str()) {
-                if filename.starts_with("weektimetable-") && filename.ends_with(".json") {
-                    let current_filename = format!("weektimetable-{week_mon}.json");
-                    if filename != current_filename {
-                        let _ = fs::remove_file(&path);
-                    }
-                }
-            }
-        }
-    }
-
-    if !force_refresh && cache_path.exists() {
-        if let Ok(text) = fs::read_to_string(&cache_path) {
-            if let Ok(list) = serde_json::from_str::<Vec<ScheduledClass>>(&text) {
-                if !list.is_empty() {
-                    return Ok(list);
-                }
-            }
-        }
-    }
-
-    let urls = [
-        "https://s3-ap-southeast-1.amazonaws.com/open-ws/weektimetable",
-        "https://s3-ap-southeast-1.amazonaws.com/open-ws/weekntimetable",
-    ];
-
-    let mut last_err = String::new();
-
-    for url in urls {
-        let res = client
-            .get(url)
-            .header("Referer", "https://apspace.apu.edu.my/")
-            .header("Origin", "https://apspace.apu.edu.my")
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36")
-            .header("Accept", "application/json, text/plain, */*")
-            .header("Accept-Encoding", "gzip, deflate")
-            .header("x-refresh", "")
-            .send();
-
-        match res {
-            Ok(resp) => {
-                let status = resp.status();
-                if !status.is_success() {
-                    last_err = format!("HTTP {status} from {url}");
-                    continue;
-                }
-
-                let bytes = resp.bytes()?;
-                // Try gzip first, then plain
-                let text = {
-                    use std::io::Read;
-                    let mut decoder = flate2::read::GzDecoder::new(&bytes[..]);
-                    let mut decompressed = String::new();
-                    if decoder.read_to_string(&mut decompressed).is_ok()
-                        && decompressed.trim_start().starts_with('[')
-                    {
-                        decompressed
-                    } else {
-                        String::from_utf8_lossy(&bytes).into_owned()
-                    }
-                };
-
-                if text.trim_start().starts_with('<') {
-                    last_err = format!(
-                        "S3 returned XML: {}",
-                        text.chars().take(80).collect::<String>()
-                    );
-                    continue;
-                }
-
-                let list: Vec<ScheduledClass> = match serde_json::from_str(&text) {
-                    Ok(l) => l,
-                    Err(e) => {
-                        // fallback: parse as Value array then convert
-                        match serde_json::from_str::<Vec<serde_json::Value>>(&text) {
-                            Ok(raw) => raw
-                                .into_iter()
-                                .filter_map(|v| serde_json::from_value(v).ok())
-                                .collect(),
-                            Err(_) => {
-                                last_err = format!("JSON parse error: {e}");
-                                continue;
-                            }
-                        }
-                    }
-                };
-
-                if !list.is_empty() {
-                    // write cache
-                    if let Ok(pretty) = serde_json::to_string(&list) {
-                        let _ = fs::write(&cache_path, pretty);
-                    }
-                    return Ok(list);
-                }
-                last_err = "empty list".into();
-            }
-            Err(e) => {
-                last_err = e.to_string();
-            }
-        }
-    }
-
-    anyhow::bail!("{last_err}")
 }
 
 // ==============================================================================
@@ -2295,12 +1946,16 @@ fn run(
                     app.exams_table_state
                         .select(if app.exams.is_empty() { None } else { Some(0) });
                 }
-                WorkerResponse::WeekTimetableLoaded(list) => {
+                WorkerResponse::WeekTimetableLoaded(result) => {
+                    let count = result.classes.len();
+                    let source = if result.from_cache { "cache" } else { "APU" };
                     app.status = format!(
-                        "Classroom schedule loaded: {} total classes across campus",
-                        list.len()
+                        "Classroom schedule loaded from {source}: {count} total classes across campus"
                     );
-                    app.all_scheduled_classes = list;
+                    app.all_scheduled_classes = result.classes;
+                    app.campus_etag = result.etag;
+                    app.campus_last_modified = result.last_modified;
+                    app.campus_from_cache = result.from_cache;
                     app.room_table_state.select(Some(0));
                 }
                 WorkerResponse::QuickLookupProfile {
@@ -2647,6 +2302,7 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use portal::parse_timetable_html;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).expect("valid test date")
