@@ -155,13 +155,8 @@ impl PortalClient {
         let url = format!("https://api.apiit.edu.my/examination/{intake}");
         let mut headers = portal_headers();
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-        let mut exams: Vec<Exam> =
+        let exams: Vec<Exam> =
             get_json_with_retry(&self.client, &url, &headers, &self.retry_policy)?;
-        exams.sort_by(|left, right| {
-            let left_date = left.since.as_ref().or(left.end_date.as_ref());
-            let right_date = right.since.as_ref().or(right.end_date.as_ref());
-            left_date.cmp(&right_date)
-        });
         Ok(exams)
     }
 

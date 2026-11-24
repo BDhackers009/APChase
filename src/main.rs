@@ -1,15 +1,19 @@
 mod campus;
 mod config;
+mod daily;
 mod portal;
+
+#[cfg(test)]
+use campus::iso_time_slice;
 
 use anyhow::Result;
 use campus::{
-    iso_time_slice, next_classroom_day, BlockFilter, CampusIndex, DurationFilter, RoomAvailability,
-    RoomStatus,
+    next_classroom_day, BlockFilter, CampusIndex, DurationFilter, RoomAvailability, RoomStatus,
 };
-use chrono::{Datelike, Duration, Local, NaiveDate, Timelike, Weekday};
+use chrono::{DateTime, Datelike, Duration, FixedOffset, Local, NaiveDate, Timelike, Weekday};
 use config::Config;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use daily::{build_daily_snapshot, parse_exam, ApuClock, DailySnapshot, Freshness};
 use portal::{CampusFetchResult, ClassRow, Exam, PortalClient, ScheduledClass};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
@@ -110,6 +114,7 @@ enum Tab {
     ClassroomFinder = 2,
     QuickLookup = 3,
     Profile = 4,
+    Today = 5,
 }
 
 impl Tab {
@@ -119,6 +124,7 @@ impl Tab {
             1 => Tab::Exams,
             2 => Tab::ClassroomFinder,
             3 => Tab::QuickLookup,
+            5 => Tab::Today,
             _ => Tab::Profile,
         }
     }
@@ -144,6 +150,8 @@ struct App {
     classes: Vec<ClassRow>,
     classes_cache: HashMap<TimetableKey, Vec<ClassRow>>,
     exams: Vec<Exam>,
+    timetable_refreshed_at: Option<DateTime<FixedOffset>>,
+    exams_refreshed_at: Option<DateTime<FixedOffset>>,
     week_offset: i64,
     day_filter: Option<Weekday>,
 
@@ -218,13 +226,15 @@ impl App {
             tab: if config.tp.is_empty() {
                 Tab::Profile
             } else {
-                Tab::Timetable
+                Tab::Today
             },
             config,
             lookup: None,
             classes: vec![],
             classes_cache: HashMap::new(),
             exams: vec![],
+            timetable_refreshed_at: None,
+            exams_refreshed_at: None,
             week_offset: 0,
             day_filter: None,
             all_scheduled_classes: vec![],
@@ -376,6 +386,7 @@ impl App {
 
         if let Some(cached) = self.classes_cache.get(&key) {
             self.classes = cached.clone();
+            self.timetable_refreshed_at = Some(ApuClock::now());
             self.status = format!("Timetable for week {} (cached)", week);
             self.timetable_table_state
                 .select(if self.classes.is_empty() {
@@ -529,6 +540,7 @@ impl App {
                 if current {
                     self.latest_timetable_request = None;
                     self.status = format!("Loaded {} classes for week {week}", classes.len());
+                    self.timetable_refreshed_at = Some(ApuClock::now());
                     self.classes = classes;
                     self.timetable_table_state
                         .select(if self.classes.is_empty() {
@@ -542,6 +554,7 @@ impl App {
                 if current {
                     self.latest_exams_request = None;
                     self.status = format!("Loaded {} exams for {intake}", exams.len());
+                    self.exams_refreshed_at = Some(ApuClock::now());
                     self.exams = exams;
                     self.exams_table_state.select(if self.exams.is_empty() {
                         None
@@ -601,6 +614,7 @@ impl App {
                         intake,
                         group: String::new(),
                     });
+                    self.exams_refreshed_at = Some(ApuClock::now());
                     self.exams = exams;
                     self.exams_table_state.select(if self.exams.is_empty() {
                         None
@@ -647,6 +661,7 @@ fn week_offset_for_date(target: NaiveDate, today: NaiveDate) -> i64 {
     (target - this_mon).num_days().div_euclid(7)
 }
 
+#[cfg(test)]
 fn exam_date_label<'a>(since: Option<&'a str>, end_date: Option<&'a str>) -> &'a str {
     since
         .and_then(|s| s.get(..10))
@@ -654,6 +669,7 @@ fn exam_date_label<'a>(since: Option<&'a str>, end_date: Option<&'a str>) -> &'a
         .unwrap_or("TBA")
 }
 
+#[cfg(test)]
 fn exam_time_label(since: Option<&str>, until: Option<&str>) -> String {
     match (
         since.and_then(iso_time_slice),
@@ -797,6 +813,10 @@ fn ui(f: &mut Frame, app: &mut App) {
             Span::styled("[5] ", Style::default().fg(Color::Yellow)),
             Span::raw("Profile & Intakes"),
         ]),
+        Line::from(vec![
+            Span::styled("[0] ", Style::default().fg(Color::Yellow)),
+            Span::raw("Today / Next"),
+        ]),
     ];
 
     let identity_label = if let Some(lookup) = &app.lookup {
@@ -844,6 +864,20 @@ fn ui(f: &mut Frame, app: &mut App) {
         Tab::ClassroomFinder => draw_classroom_finder_tab(f, app, chunks[1]),
         Tab::QuickLookup => draw_quick_lookup_tab(f, app, chunks[1]),
         Tab::Profile => draw_profile_tab(f, app, chunks[1]),
+        Tab::Today => {
+            let now = ApuClock::now();
+            let snapshot = build_daily_snapshot(
+                &app.classes,
+                &app.exams,
+                app.monday_of_offset(),
+                now,
+                Freshness {
+                    timetable: app.timetable_refreshed_at,
+                    exams: app.exams_refreshed_at,
+                },
+            );
+            draw_today_tab(f, app, &snapshot, now, chunks[1]);
+        }
     }
 
     // 3. Footer
@@ -852,6 +886,177 @@ fn ui(f: &mut Frame, app: &mut App) {
     // 4. Modal Overlays
     if app.input_prompt.is_some() {
         draw_input_modal(f, app);
+    }
+}
+
+fn draw_today_tab(
+    f: &mut Frame,
+    _app: &App,
+    snapshot: &DailySnapshot,
+    now: DateTime<FixedOffset>,
+    area: Rect,
+) {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(3), Constraint::Min(0)])
+        .split(area);
+    let heading = Paragraph::new(format!("Today / Next • {}", now.format("%A, %d %B %Y")))
+        .alignment(Alignment::Center)
+        .style(
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        )
+        .block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(Color::Cyan)),
+        );
+    f.render_widget(heading, chunks[0]);
+
+    let content = if chunks[1].width >= 100 {
+        Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .split(chunks[1])
+    } else {
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .split(chunks[1])
+    };
+
+    let mut class_lines = vec![Line::from(vec![Span::styled(
+        "NEXT CLASS",
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+    )])];
+    if let Some(class) = &snapshot.next_class {
+        class_lines.push(Line::from(format!("{} • {}", class.module, class.room)));
+        class_lines.push(Line::from(format!(
+            "{} - {} • {}",
+            class.start.format("%H:%M"),
+            class.end.format("%H:%M"),
+            class.lecturer
+        )));
+        class_lines.push(Line::from(format!(
+            "Starts in {}",
+            format_countdown(class.start.signed_duration_since(now))
+        )));
+    } else {
+        class_lines.push(Line::from("No upcoming classes in the loaded week."));
+    }
+    class_lines.push(Line::from(""));
+    class_lines.push(Line::from(vec![Span::styled(
+        "TODAY'S REMAINING CLASSES",
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+    )]));
+    if snapshot.today_classes.is_empty() {
+        class_lines.push(Line::from("No more classes today."));
+    } else {
+        for class in snapshot.today_classes.iter().take(6) {
+            class_lines.push(Line::from(format!(
+                "{} - {} • {} • {}",
+                class.start.format("%H:%M"),
+                class.end.format("%H:%M"),
+                class.module,
+                class.room
+            )));
+        }
+        if snapshot.today_classes.len() > 6 {
+            class_lines.push(Line::from(format!(
+                "… {} more today",
+                snapshot.today_classes.len() - 6
+            )));
+        }
+    }
+    let class_panel = Paragraph::new(class_lines).block(
+        Block::bordered()
+            .title(" Schedule ")
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(Color::Green)),
+    );
+    f.render_widget(class_panel, content[0]);
+
+    let mut exam_lines = vec![Line::from(vec![Span::styled(
+        "NEXT EXAM",
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+    )])];
+    if let Some(exam) = &snapshot.next_exam {
+        exam_lines.push(Line::from(format!("{} • {}", exam.module, exam.subject)));
+        exam_lines.push(Line::from(format!(
+            "{} • {}",
+            exam.starts_at.format("%a, %d %b %Y"),
+            exam.time_label
+        )));
+        exam_lines.push(Line::from(format!("Venue: {}", exam.venue)));
+    } else {
+        exam_lines.push(Line::from("No upcoming exam in the loaded data."));
+    }
+    if snapshot.unknown_exams > 0 {
+        exam_lines.push(Line::from(format!(
+            "{} exam record(s) have unknown dates.",
+            snapshot.unknown_exams
+        )));
+    }
+    exam_lines.push(Line::from(""));
+    exam_lines.push(Line::from(vec![Span::styled(
+        "FRESHNESS",
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+    )]));
+    exam_lines.push(Line::from(format!(
+        "Timetable: {}",
+        format_age(snapshot.timetable_age)
+    )));
+    exam_lines.push(Line::from(format!(
+        "Exams: {}",
+        format_age(snapshot.exam_age)
+    )));
+    exam_lines.push(Line::from("[r] Quick refresh"));
+    let exam_panel = Paragraph::new(exam_lines).block(
+        Block::bordered()
+            .title(" Exams & Refresh ")
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(Color::Magenta)),
+    );
+    f.render_widget(exam_panel, content[1]);
+}
+
+fn format_countdown(duration: Duration) -> String {
+    let seconds = duration.num_seconds().max(0);
+    if seconds == 0 {
+        return "now".into();
+    }
+    let days = seconds / 86_400;
+    let hours = (seconds % 86_400) / 3_600;
+    let minutes = (seconds % 3_600) / 60;
+    match (days, hours, minutes) {
+        (0, 0, minutes) => format!("{minutes}m"),
+        (0, hours, _) => format!("{hours}h {minutes}m"),
+        (days, _, _) => format!("{days}d {hours}h"),
+    }
+}
+
+fn format_age(age: Option<Duration>) -> String {
+    let Some(age) = age else {
+        return "unknown".into();
+    };
+    let minutes = age.num_minutes();
+    if minutes < 1 {
+        "just now".into()
+    } else if minutes < 60 {
+        format!("{minutes}m ago")
+    } else if minutes < 1_440 {
+        format!("{}h ago", minutes / 60)
+    } else {
+        format!("{}d ago", minutes / 1_440)
     }
 }
 
@@ -1013,19 +1218,21 @@ fn draw_exams_tab(f: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
 
-    let today = Local::now().date_naive();
-    let today_ymd = today.format("%Y-%m-%d").to_string();
-
-    let rows: Vec<Row> = app
+    let today = ApuClock::now().date_naive();
+    let mut parsed: Vec<(daily::ExamEvent, &Exam)> = app
         .exams
         .iter()
-        .map(|e| {
-            let exam_date = exam_date_label(e.since.as_deref(), e.end_date.as_deref());
-            let time_range = exam_time_label(e.since.as_deref(), e.until.as_deref());
+        .filter_map(|exam| parse_exam(exam).map(|event| (event, exam)))
+        .collect();
+    parsed.sort_by_key(|(event, _)| event.starts_at);
 
-            let (status_text, style) = if exam_date < today_ymd.as_str() {
+    let mut rows: Vec<Row> = parsed
+        .into_iter()
+        .map(|(event, exam)| {
+            let exam_date = event.starts_at.format("%Y-%m-%d").to_string();
+            let (status_text, style) = if event.starts_at.date_naive() < today {
                 ("[DONE]", Style::default().fg(Color::DarkGray))
-            } else if exam_date == today_ymd.as_str() {
+            } else if event.starts_at.date_naive() == today {
                 (
                     "[TODAY]",
                     Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
@@ -1038,19 +1245,33 @@ fn draw_exams_tab(f: &mut Frame, app: &mut App, area: Rect) {
                         .add_modifier(Modifier::BOLD),
                 )
             };
-
             Row::new(vec![
                 status_text.to_string(),
-                exam_date.to_string(),
-                time_range,
-                e.module.clone().unwrap_or_else(|| "N/A".into()),
-                e.subject.clone().unwrap_or_else(|| "N/A".into()),
-                e.venue.clone().unwrap_or_else(|| "TBA".into()),
-                e.result_date.clone().unwrap_or_else(|| "TBA".into()),
+                exam_date,
+                event.time_label,
+                event.module,
+                event.subject,
+                event.venue,
+                exam.result_date.clone().unwrap_or_else(|| "TBA".into()),
             ])
             .style(style)
         })
         .collect();
+
+    for exam in app.exams.iter().filter(|exam| parse_exam(exam).is_none()) {
+        rows.push(
+            Row::new(vec![
+                "[UNKNOWN]".to_string(),
+                "TBA".to_string(),
+                "TBA".to_string(),
+                exam.module.clone().unwrap_or_else(|| "N/A".into()),
+                exam.subject.clone().unwrap_or_else(|| "N/A".into()),
+                exam.venue.clone().unwrap_or_else(|| "TBA".into()),
+                exam.result_date.clone().unwrap_or_else(|| "TBA".into()),
+            ])
+            .style(Style::default().fg(Color::Yellow)),
+        );
+    }
 
     let table = Table::new(
         rows,
@@ -1680,6 +1901,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
         Tab::ClassroomFinder => "[1-5/Tab] Tab  [b] Block  [u] Duration  [d] Day  [/] Search  [c] Clear  [r] Refresh  [j/k] Scroll  [q] Quit",
         Tab::QuickLookup => "[1-5/Tab] Tab  [s] Search Query  [q] Quit",
         Tab::Profile => "[1-5/Tab] Tab  [j/k] Choose Intake  [Enter] Set Active  [e] New TP  [q] Quit",
+        Tab::Today => "[0-5/Tab] Tab  [r] Quick Refresh  [q] Quit",
     };
 
     let status_line = Line::from(vec![
@@ -1854,7 +2076,7 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
             return Ok(());
         }
         KeyCode::Tab => {
-            let next_idx = (app.tab as usize + 1) % 5;
+            let next_idx = (app.tab as usize + 1) % 6;
             app.tab = Tab::from_index(next_idx);
             if app.tab == Tab::ClassroomFinder && app.all_scheduled_classes.is_empty() {
                 app.load_week_timetable(false);
@@ -1863,7 +2085,7 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
         }
         KeyCode::BackTab => {
             let prev_idx = if app.tab as usize == 0 {
-                4
+                5
             } else {
                 app.tab as usize - 1
             };
@@ -1894,6 +2116,10 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
         }
         KeyCode::Char('5') => {
             app.tab = Tab::Profile;
+            return Ok(());
+        }
+        KeyCode::Char('0') => {
+            app.tab = Tab::Today;
             return Ok(());
         }
         _ => {}
@@ -2061,6 +2287,18 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
             }
             _ => {}
         },
+        Tab::Today => {
+            if let KeyCode::Char('r') = code {
+                let key = TimetableKey {
+                    intake: app.active_intake().to_string(),
+                    group: app.active_group().to_string(),
+                    week: app.monday_of_offset().format("%Y-%m-%d").to_string(),
+                };
+                app.classes_cache.remove(&key);
+                app.load_current_timetable();
+                app.load_current_exams();
+            }
+        }
     }
 
     Ok(())
@@ -2083,6 +2321,7 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
     use campus::{next_classroom_day, parse_time_to_minutes, room_search_matches};
+    use chrono::TimeZone;
     use portal::parse_timetable_html;
 
     fn test_app() -> (App, Receiver<WorkerRequest>) {
@@ -2121,6 +2360,81 @@ mod tests {
             venue: Some("Test Venue".into()),
             result_date: None,
         }
+    }
+
+    fn buffer_text(terminal: &ratatui::Terminal<ratatui::backend::TestBackend>) -> String {
+        let buffer = terminal.backend().buffer();
+        let mut output = String::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                output.push_str(buffer[(x, y)].symbol());
+            }
+            output.push('\n');
+        }
+        output
+    }
+
+    fn render_app(app: &mut App, width: u16, height: u16) -> String {
+        let backend = ratatui::backend::TestBackend::new(width, height);
+        let mut terminal = ratatui::Terminal::new(backend).expect("create test terminal");
+        terminal.draw(|frame| ui(frame, app)).expect("draw test UI");
+        buffer_text(&terminal)
+    }
+
+    fn render_today_snapshot(
+        app: &mut App,
+        snapshot: &daily::DailySnapshot,
+        now: chrono::DateTime<chrono::FixedOffset>,
+        width: u16,
+        height: u16,
+    ) -> String {
+        let backend = ratatui::backend::TestBackend::new(width, height);
+        let mut terminal = ratatui::Terminal::new(backend).expect("create test terminal");
+        terminal
+            .draw(|frame| draw_today_tab(frame, app, snapshot, now, frame.area()))
+            .expect("draw Today / Next test UI");
+        buffer_text(&terminal)
+    }
+
+    #[test]
+    fn today_tab_renders_next_class_exam_and_freshness_on_wide_terminal() {
+        let (mut app, _rx) = test_app();
+        app.tab = Tab::Today;
+        app.classes = vec![class_row("TEST101")];
+        app.exams = vec![exam("VALID")];
+        let week = NaiveDate::from_ymd_opt(2026, 11, 23).expect("valid week");
+        let now = chrono::FixedOffset::east_opt(8 * 3600)
+            .expect("UTC+8")
+            .with_ymd_and_hms(2026, 11, 23, 8, 0, 0)
+            .single()
+            .expect("valid APU time");
+        let freshness = daily::Freshness {
+            timetable: Some(now - chrono::Duration::minutes(5)),
+            exams: Some(now - chrono::Duration::minutes(12)),
+        };
+        let snapshot = daily::build_daily_snapshot(&app.classes, &app.exams, week, now, freshness);
+
+        let output = render_today_snapshot(&mut app, &snapshot, now, 120, 40);
+
+        assert!(output.contains("NEXT CLASS"));
+        assert!(output.contains("TEST101"));
+        assert!(output.contains("E-05-01"));
+        assert!(output.contains("NEXT EXAM"));
+        assert!(output.contains("VALID"));
+        assert!(output.contains("5m ago"));
+        assert!(snapshot.next_class.is_some());
+    }
+
+    #[test]
+    fn today_tab_keeps_critical_status_on_narrow_terminal() {
+        let (mut app, _rx) = test_app();
+        app.tab = Tab::Today;
+        app.status = "⚠ synthetic refresh error".into();
+
+        let output = render_app(&mut app, 60, 20);
+
+        assert!(output.contains("Today / Next"));
+        assert!(output.contains("⚠ synthetic refresh error"));
     }
 
     #[test]
