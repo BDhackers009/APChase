@@ -97,8 +97,8 @@ git commit -m "refactor: extract shared Rust core"
 - Consumes: `PortalClient`, `ClassRow`, `Exam`, `ConfigStore`.
 - Produces:
   - `CacheStore::new(cache_dir: PathBuf)`
-  - `TimetableSnapshot { classes, refreshed_at, from_cache, stale, refresh_error }`
-  - `ExamSnapshot { exams, refreshed_at, from_cache, stale, refresh_error }`
+  - `TimetableSnapshot { classes, refreshed_at, from_cache, stale }`
+  - `ExamSnapshot { exams, refreshed_at, from_cache, stale }`
   - `PortalClient::cached_timetable(&self, cache: &CacheStore, intake, group, week) -> Result<Option<TimetableSnapshot>>`
   - `PortalClient::refresh_timetable(&self, cache: &CacheStore, intake, group, week) -> Result<TimetableSnapshot>`
   - `PortalClient::cached_exams(&self, cache: &CacheStore, intake) -> Result<Option<ExamSnapshot>>`
