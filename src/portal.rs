@@ -1,6 +1,6 @@
 use crate::config::atomic_write;
 use anyhow::{Context, Result};
-use chrono::{Datelike, Duration, Local, NaiveDate};
+use chrono::{Datelike, Duration, FixedOffset, NaiveDate, Utc};
 use reqwest::{
     blocking::{Client, Response},
     header::{
@@ -15,7 +15,7 @@ const APSPACE_ORIGIN: &str = "https://apspace.apu.edu.my";
 const APSPACE_REFERER: &str = "https://apspace.apu.edu.my/";
 const CAMPUS_URL: &str = "https://s3-ap-southeast-1.amazonaws.com/open-ws/weektimetable";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ClassRow {
     pub(crate) date: String,
     pub(crate) time: String,
@@ -148,7 +148,7 @@ impl PortalClient {
             .context("fetch APU timetable")?
             .text()
             .context("read APU timetable response")?;
-        Ok(parse_timetable_html(&html))
+        parse_timetable_html(&html)
     }
 
     pub(crate) fn exams(&self, intake: &str) -> Result<Vec<Exam>> {
@@ -239,7 +239,11 @@ fn portal_headers() -> HeaderMap {
 }
 
 fn monday_of_current_week() -> NaiveDate {
-    let today = Local::now().date_naive();
+    let offset = FixedOffset::east_opt(8 * 3600).expect("UTC+8 is a valid fixed offset");
+    monday_of_apu_date(Utc::now().with_timezone(&offset).date_naive())
+}
+
+fn monday_of_apu_date(today: NaiveDate) -> NaiveDate {
     let days_from_monday = today.weekday().num_days_from_monday() as i64;
     today - Duration::days(days_from_monday)
 }
@@ -372,7 +376,19 @@ struct IntakeGroup {
     data: Option<String>,
 }
 
-pub(crate) fn parse_timetable_html(html: &str) -> Vec<ClassRow> {
+pub(crate) fn parse_timetable_html(html: &str) -> Result<Vec<ClassRow>> {
+    let lowercase = html.to_ascii_lowercase();
+    if !lowercase.contains("<table") {
+        anyhow::bail!("APU timetable response did not contain a table");
+    }
+    let has_expected_header = ["date", "time", "lecturer"]
+        .iter()
+        .all(|keyword| lowercase.contains(keyword))
+        && (lowercase.contains("classroom") || lowercase.contains("room"));
+    if !has_expected_header {
+        anyhow::bail!("APU timetable table did not contain the expected columns");
+    }
+
     let mut rows = Vec::new();
     let mut rest = html;
 
@@ -455,7 +471,7 @@ pub(crate) fn parse_timetable_html(html: &str) -> Vec<ClassRow> {
             });
         }
     }
-    rows
+    Ok(rows)
 }
 
 #[cfg(test)]
@@ -572,6 +588,45 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(count.load(Ordering::SeqCst), 1);
         handle.join().expect("server thread");
+    }
+
+    #[test]
+    fn html_error_page_is_not_an_empty_timetable() {
+        assert!(super::parse_timetable_html("<html><body>upstream error</body></html>").is_err());
+    }
+
+    #[test]
+    fn valid_empty_timetable_table_is_ok() {
+        let html = concat!(
+            "<table>",
+            "<tr><td>DATE</td><td>TIME</td><td>CLASSROOM</td><td>LOCATION</td><td>MODULE</td><td>LECTURER</td></tr>",
+            "</table>",
+        );
+
+        assert_eq!(
+            super::parse_timetable_html(html).expect("valid empty timetable"),
+            Vec::<super::ClassRow>::new()
+        );
+    }
+
+    #[test]
+    fn changed_table_without_expected_header_is_an_error() {
+        let html = concat!(
+            "<table>",
+            "<tr><td>alpha</td><td>beta</td><td>gamma</td><td>delta</td><td>epsilon</td><td>zeta</td></tr>",
+            "</table>",
+        );
+
+        assert!(super::parse_timetable_html(html).is_err());
+    }
+
+    #[test]
+    fn campus_cache_week_uses_injected_apu_date() {
+        let monday = chrono::NaiveDate::from_ymd_opt(2026, 11, 23).expect("valid Monday");
+        let sunday = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).expect("valid Sunday");
+
+        assert_eq!(super::monday_of_apu_date(monday), monday);
+        assert_eq!(super::monday_of_apu_date(sunday), monday);
     }
 
     #[test]

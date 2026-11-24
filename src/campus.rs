@@ -404,12 +404,10 @@ impl CampusIndex {
             let malformed = day_schedule
                 .map(|schedule| schedule.malformed)
                 .unwrap_or(false);
-            let status = if classes.is_empty() {
-                if malformed {
-                    RoomStatus::Unknown
-                } else {
-                    RoomStatus::VacantAllDay
-                }
+            let status = if malformed {
+                RoomStatus::Unknown
+            } else if classes.is_empty() {
+                RoomStatus::VacantAllDay
             } else {
                 occupancy_status(&classes, now_minute)
             };
@@ -567,6 +565,36 @@ mod tests {
 
         assert_eq!(results.len(), 1);
         assert!(matches!(results[0].status, RoomStatus::Unknown));
+    }
+
+    #[test]
+    fn mixed_valid_and_malformed_records_force_unknown() {
+        let records = vec![
+            scheduled(
+                "E-05-01",
+                "MON",
+                None,
+                Some("08:00 AM"),
+                None,
+                Some("10:00 AM"),
+            ),
+            scheduled(
+                "E-05-01",
+                "MON",
+                Some("bad"),
+                Some("bad"),
+                Some("bad"),
+                Some("bad"),
+            ),
+        ];
+        let mut index = CampusIndex::build(&records);
+
+        let results =
+            index.availabilities(Weekday::Mon, 540, BlockFilter::All, DurationFilter::All, "");
+
+        assert_eq!(results.len(), 1);
+        assert!(matches!(results[0].status, RoomStatus::Unknown));
+        assert_eq!(results[0].classes.len(), 1);
     }
 
     #[test]

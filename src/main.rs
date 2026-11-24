@@ -10,7 +10,7 @@ use anyhow::Result;
 use campus::{
     next_classroom_day, BlockFilter, CampusIndex, DurationFilter, RoomAvailability, RoomStatus,
 };
-use chrono::{DateTime, Datelike, Duration, FixedOffset, Local, NaiveDate, Timelike, Weekday};
+use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, Timelike, Weekday};
 use config::Config;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use daily::{build_daily_snapshot, parse_exam, ApuClock, DailySnapshot, Freshness};
@@ -21,7 +21,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{
         Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Row, Table,
-        TableState, Tabs,
+        TableState, Tabs, Wrap,
     },
     DefaultTerminal, Frame,
 };
@@ -137,6 +137,12 @@ struct TimetableKey {
     week: String,
 }
 
+#[derive(Clone, Debug)]
+struct CachedTimetable {
+    classes: Vec<ClassRow>,
+    refreshed_at: Option<DateTime<FixedOffset>>,
+}
+
 struct LookupIdentity {
     tp: Option<String>,
     intake: String,
@@ -148,10 +154,14 @@ struct App {
     config: Config,
     lookup: Option<LookupIdentity>,
     classes: Vec<ClassRow>,
-    classes_cache: HashMap<TimetableKey, Vec<ClassRow>>,
+    classes_cache: HashMap<TimetableKey, CachedTimetable>,
     exams: Vec<Exam>,
     timetable_refreshed_at: Option<DateTime<FixedOffset>>,
     exams_refreshed_at: Option<DateTime<FixedOffset>>,
+    timetable_loading: bool,
+    exams_loading: bool,
+    timetable_error: Option<String>,
+    exams_error: Option<String>,
     week_offset: i64,
     day_filter: Option<Weekday>,
 
@@ -235,6 +245,10 @@ impl App {
             exams: vec![],
             timetable_refreshed_at: None,
             exams_refreshed_at: None,
+            timetable_loading: false,
+            exams_loading: false,
+            timetable_error: None,
+            exams_error: None,
             week_offset: 0,
             day_filter: None,
             all_scheduled_classes: vec![],
@@ -334,8 +348,16 @@ impl App {
         }
 
         match &key {
-            RequestKey::Timetable { .. } => self.latest_timetable_request = Some(request_id),
-            RequestKey::Exams { .. } => self.latest_exams_request = Some(request_id),
+            RequestKey::Timetable { .. } => {
+                self.latest_timetable_request = Some(request_id);
+                self.timetable_loading = true;
+                self.timetable_error = None;
+            }
+            RequestKey::Exams { .. } => {
+                self.latest_exams_request = Some(request_id);
+                self.exams_loading = true;
+                self.exams_error = None;
+            }
             RequestKey::Profile { .. } => {
                 self.latest_profile_request = Some(request_id);
                 self.desired_profile_key = Some(key.clone());
@@ -353,6 +375,14 @@ impl App {
     fn begin_lookup(&mut self, query: String) {
         self.classes.clear();
         self.exams.clear();
+        self.timetable_refreshed_at = None;
+        self.exams_refreshed_at = None;
+        self.timetable_loading = false;
+        self.exams_loading = false;
+        self.timetable_error = None;
+        self.exams_error = None;
+        self.desired_profile_key = None;
+        self.latest_profile_request = None;
         let key = if query.to_uppercase().starts_with("TP") {
             RequestKey::QuickLookupProfile { tp: query.clone() }
         } else {
@@ -360,15 +390,47 @@ impl App {
                 intake: query.to_uppercase(),
             }
         };
+        self.lookup = Some(match &key {
+            RequestKey::QuickLookupProfile { tp } => LookupIdentity {
+                tp: Some(tp.clone()),
+                intake: String::new(),
+                group: String::new(),
+            },
+            RequestKey::QuickLookupExams { intake } => LookupIdentity {
+                tp: None,
+                intake: intake.clone(),
+                group: String::new(),
+            },
+            _ => unreachable!("lookup key must be a lookup variant"),
+        });
         self.status = format!("Looking up {query}...");
         self.dispatch(key, WorkerPayload::QuickLookup { query });
     }
 
+    fn begin_profile_sync(&mut self, tp: String) {
+        self.lookup = None;
+        self.desired_lookup_key = None;
+        self.latest_lookup_request = None;
+        self.config.intake.clear();
+        self.config.group.clear();
+        self.config.available_intakes.clear();
+        self.classes.clear();
+        self.exams.clear();
+        self.timetable_refreshed_at = None;
+        self.exams_refreshed_at = None;
+        self.timetable_loading = false;
+        self.exams_loading = false;
+        self.timetable_error = None;
+        self.exams_error = None;
+        self.status = format!("Syncing profile for {tp}...");
+        self.dispatch(
+            RequestKey::Profile { tp: tp.clone() },
+            WorkerPayload::FetchProfile { save: true },
+        );
+    }
+
     fn monday_of_offset(&self) -> NaiveDate {
-        let today = Local::now().date_naive();
-        let days_from_mon = today.weekday().num_days_from_monday() as i64;
-        let this_mon = today - Duration::days(days_from_mon);
-        this_mon + Duration::weeks(self.week_offset)
+        monday_of_offset_at(self.week_offset, ApuClock::now().date_naive())
     }
 
     fn load_current_timetable(&mut self) {
@@ -385,8 +447,10 @@ impl App {
         };
 
         if let Some(cached) = self.classes_cache.get(&key) {
-            self.classes = cached.clone();
-            self.timetable_refreshed_at = Some(ApuClock::now());
+            self.classes = cached.classes.clone();
+            self.timetable_refreshed_at = cached.refreshed_at;
+            self.timetable_loading = false;
+            self.timetable_error = None;
             self.status = format!("Timetable for week {} (cached)", week);
             self.timetable_table_state
                 .select(if self.classes.is_empty() {
@@ -398,6 +462,7 @@ impl App {
         }
 
         self.classes.clear();
+        self.timetable_refreshed_at = None;
         self.status = format!("Fetching timetable for week {}...", week);
         self.dispatch(
             RequestKey::Timetable {
@@ -415,6 +480,7 @@ impl App {
             return;
         }
         self.exams.clear();
+        self.exams_refreshed_at = None;
         self.status = format!("Fetching exams for {}...", intake);
         self.dispatch(RequestKey::Exams { intake }, WorkerPayload::FetchExams);
     }
@@ -529,18 +595,24 @@ impl App {
                 },
                 ResponseOutcome::TimetableLoaded(classes),
             ) => {
+                let refreshed_at = Some(ApuClock::now());
                 self.classes_cache.insert(
                     TimetableKey {
                         intake,
                         group,
                         week: week.clone(),
                     },
-                    classes.clone(),
+                    CachedTimetable {
+                        classes: classes.clone(),
+                        refreshed_at,
+                    },
                 );
                 if current {
                     self.latest_timetable_request = None;
+                    self.timetable_loading = false;
+                    self.timetable_error = None;
                     self.status = format!("Loaded {} classes for week {week}", classes.len());
-                    self.timetable_refreshed_at = Some(ApuClock::now());
+                    self.timetable_refreshed_at = refreshed_at;
                     self.classes = classes;
                     self.timetable_table_state
                         .select(if self.classes.is_empty() {
@@ -553,6 +625,8 @@ impl App {
             (RequestKey::Exams { intake }, ResponseOutcome::ExamsLoaded(exams)) => {
                 if current {
                     self.latest_exams_request = None;
+                    self.exams_loading = false;
+                    self.exams_error = None;
                     self.status = format!("Loaded {} exams for {intake}", exams.len());
                     self.exams_refreshed_at = Some(ApuClock::now());
                     self.exams = exams;
@@ -614,6 +688,8 @@ impl App {
                         intake,
                         group: String::new(),
                     });
+                    self.exams_loading = false;
+                    self.exams_error = None;
                     self.exams_refreshed_at = Some(ApuClock::now());
                     self.exams = exams;
                     self.exams_table_state.select(if self.exams.is_empty() {
@@ -630,6 +706,16 @@ impl App {
                     self.desired_profile_key = None;
                     self.latest_profile_request = None;
                 }
+                if matches!(&key, RequestKey::Timetable { .. }) {
+                    self.timetable_loading = false;
+                    self.timetable_error = Some(message.clone());
+                    self.latest_timetable_request = None;
+                }
+                if matches!(&key, RequestKey::Exams { .. }) {
+                    self.exams_loading = false;
+                    self.exams_error = Some(message.clone());
+                    self.latest_exams_request = None;
+                }
                 if matches!(
                     &key,
                     RequestKey::QuickLookupProfile { .. } | RequestKey::QuickLookupExams { .. }
@@ -643,7 +729,7 @@ impl App {
     }
 
     fn refresh_room_availabilities(&mut self) {
-        let now = Local::now();
+        let now = ApuClock::now();
         let day = self.classroom_day.unwrap_or_else(|| now.weekday());
         self.room_availabilities = self.campus_index.availabilities(
             day,
@@ -653,6 +739,12 @@ impl App {
             &self.room_search,
         );
     }
+}
+
+fn monday_of_offset_at(offset: i64, today: NaiveDate) -> NaiveDate {
+    let days_from_monday = today.weekday().num_days_from_monday() as i64;
+    let this_monday = today - Duration::days(days_from_monday);
+    this_monday + Duration::weeks(offset)
 }
 
 fn week_offset_for_date(target: NaiveDate, today: NaiveDate) -> i64 {
@@ -782,12 +874,18 @@ fn start_worker(req_rx: Receiver<WorkerRequest>, res_tx: Sender<WorkerResponse>)
 // ==============================================================================
 
 fn ui(f: &mut Frame, app: &mut App) {
+    let footer_height = if app.status.chars().count() > (f.area().width as usize).saturating_sub(8)
+    {
+        5
+    } else {
+        3
+    };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3), // Top Tabs
             Constraint::Min(0),    // Main Workspace
-            Constraint::Length(3), // Bottom Status/Footer
+            Constraint::Length(footer_height),
         ])
         .split(f.area());
 
@@ -891,7 +989,7 @@ fn ui(f: &mut Frame, app: &mut App) {
 
 fn draw_today_tab(
     f: &mut Frame,
-    _app: &App,
+    app: &App,
     snapshot: &DailySnapshot,
     now: DateTime<FixedOffset>,
     area: Rect,
@@ -914,6 +1012,55 @@ fn draw_today_tab(
         );
     f.render_widget(heading, chunks[0]);
 
+    if chunks[1].width < 80 || chunks[1].height < 20 {
+        let mut lines = Vec::new();
+        if let Some(error) = &app.timetable_error {
+            lines.push(Line::from(format!("CLASS ERROR: {error}")));
+        } else if app.timetable_loading {
+            lines.push(Line::from("CLASS: Loading..."));
+        } else if let Some(class) = &snapshot.next_class {
+            lines.push(Line::from(format!(
+                "NEXT CLASS: {} • {}",
+                class.module, class.room
+            )));
+            lines.push(Line::from(format!(
+                "{} - {} • {}",
+                class.start.format("%H:%M"),
+                class.end.format("%H:%M"),
+                class.lecturer
+            )));
+        } else {
+            lines.push(Line::from("CLASS: No upcoming class loaded."));
+        }
+        if let Some(error) = &app.exams_error {
+            lines.push(Line::from(format!("EXAM ERROR: {error}")));
+        } else if app.exams_loading {
+            lines.push(Line::from("EXAM: Loading..."));
+        } else if let Some(exam) = &snapshot.next_exam {
+            lines.push(Line::from(format!(
+                "NEXT EXAM: {} • {}",
+                exam.module,
+                exam.starts_at.format("%d %b")
+            )));
+        } else {
+            lines.push(Line::from("EXAM: No upcoming exam loaded."));
+        }
+        lines.push(Line::from(format!(
+            "FRESHNESS • Timetable: {} • Exams: {}",
+            format_age(snapshot.timetable_age),
+            format_age(snapshot.exam_age)
+        )));
+        lines.push(Line::from("[r] Quick refresh"));
+        let compact = Paragraph::new(lines).wrap(Wrap { trim: false }).block(
+            Block::bordered()
+                .title(" Today / Next ")
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(Color::Cyan)),
+        );
+        f.render_widget(compact, chunks[1]);
+        return;
+    }
+
     let content = if chunks[1].width >= 100 {
         Layout::default()
             .direction(Direction::Horizontal)
@@ -932,7 +1079,13 @@ fn draw_today_tab(
             .fg(Color::Yellow)
             .add_modifier(Modifier::BOLD),
     )])];
-    if let Some(class) = &snapshot.next_class {
+    if let Some(error) = &app.timetable_error {
+        class_lines.push(Line::from(format!("Timetable error: {error}")));
+    } else if app.timetable_loading {
+        class_lines.push(Line::from("Loading timetable..."));
+    } else if app.timetable_refreshed_at.is_none() {
+        class_lines.push(Line::from("Timetable has not been loaded yet."));
+    } else if let Some(class) = &snapshot.next_class {
         class_lines.push(Line::from(format!("{} • {}", class.module, class.room)));
         class_lines.push(Line::from(format!(
             "{} - {} • {}",
@@ -987,7 +1140,13 @@ fn draw_today_tab(
             .fg(Color::Yellow)
             .add_modifier(Modifier::BOLD),
     )])];
-    if let Some(exam) = &snapshot.next_exam {
+    if let Some(error) = &app.exams_error {
+        exam_lines.push(Line::from(format!("Exam error: {error}")));
+    } else if app.exams_loading {
+        exam_lines.push(Line::from("Loading exams..."));
+    } else if app.exams_refreshed_at.is_none() {
+        exam_lines.push(Line::from("Exams have not been loaded yet."));
+    } else if let Some(exam) = &snapshot.next_exam {
         exam_lines.push(Line::from(format!("{} • {}", exam.module, exam.subject)));
         exam_lines.push(Line::from(format!(
             "{} • {}",
@@ -1128,7 +1287,7 @@ fn draw_timetable_tab(f: &mut Frame, app: &mut App, area: Rect) {
         return;
     }
 
-    let today = Local::now().date_naive();
+    let today = ApuClock::now().date_naive();
     let today_str = today.format("%d-%b-%Y").to_string();
 
     let rows: Vec<Row> = classes
@@ -1356,7 +1515,7 @@ fn draw_classroom_finder_tab(f: &mut Frame, app: &mut App, area: Rect) {
 
     // 1. Controls Filter Header
     let day_name = match app.classroom_day {
-        None => format!("{:?} (Today)", Local::now().weekday()),
+        None => format!("{:?} (Today)", ApuClock::now().weekday()),
         Some(d) => format!("{:?}", d),
     };
 
@@ -1643,7 +1802,36 @@ fn draw_room_timeline(f: &mut Frame, room: &RoomAvailability, area: Rect) {
         "─".repeat(area.width.saturating_sub(4) as usize),
     ));
 
-    if room.classes.is_empty() {
+    if matches!(room.status, RoomStatus::Unknown) {
+        timeline_lines.push(Line::from(""));
+        timeline_lines.push(Line::from(Span::styled(
+            "Known intervals are incomplete; do not assume gaps are free.",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )));
+        if room.classes.is_empty() {
+            timeline_lines.push(Line::from("No validated class intervals are available."));
+        } else {
+            timeline_lines.push(Line::from(Span::styled(
+                "KNOWN CLASSES (INCOMPLETE)",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )));
+            for class in &room.classes {
+                timeline_lines.push(Line::from(format!(
+                    "{:02}:{:02} - {:02}:{:02} • {}",
+                    class.start_min / 60,
+                    class.start_min % 60,
+                    class.end_min / 60,
+                    class.end_min % 60,
+                    class.module
+                )));
+                timeline_lines.push(Line::from(format!("    {}", class.lecturer)));
+            }
+        }
+    } else if room.classes.is_empty() {
         timeline_lines.push(Line::from(""));
         timeline_lines.push(Line::from(Span::styled(
             "No classes scheduled in this room today.",
@@ -1904,28 +2092,38 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
         Tab::Today => "[0-5/Tab] Tab  [r] Quick Refresh  [q] Quit",
     };
 
-    let status_line = Line::from(vec![
-        Span::styled(
-            format!(" {} ", spinner),
-            if app.loading {
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(Color::Green)
-            },
-        ),
-        Span::styled(&app.status, Style::default().fg(Color::White)),
-        Span::raw("  |  "),
-        Span::styled(key_hints, Style::default().fg(Color::DarkGray)),
-    ]);
-
-    let p = Paragraph::new(status_line).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(Color::DarkGray)),
+    let spinner_span = Span::styled(
+        format!(" {} ", spinner),
+        if app.loading {
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::Green)
+        },
     );
+    let status_line = if area.width < 60 || app.status.chars().count() > 60 {
+        Line::from(vec![
+            spinner_span,
+            Span::styled(&app.status, Style::default().fg(Color::White)),
+        ])
+    } else {
+        Line::from(vec![
+            spinner_span,
+            Span::styled(&app.status, Style::default().fg(Color::White)),
+            Span::raw("  |  "),
+            Span::styled(key_hints, Style::default().fg(Color::DarkGray)),
+        ])
+    };
+
+    let p = Paragraph::new(status_line)
+        .wrap(Wrap { trim: false })
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(Color::DarkGray)),
+        );
     f.render_widget(p, area);
 }
 
@@ -2031,14 +2229,7 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                     match cb {
                         InputCallback::SetTp => {
                             if !val.is_empty() {
-                                app.lookup = None;
-                                app.classes.clear();
-                                app.exams.clear();
-                                app.status = format!("Syncing profile for {}...", val);
-                                app.dispatch(
-                                    RequestKey::Profile { tp: val.clone() },
-                                    WorkerPayload::FetchProfile { save: true },
-                                );
+                                app.begin_profile_sync(val);
                             }
                         }
                         InputCallback::QuickLookup => {
@@ -2048,7 +2239,7 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                         }
                         InputCallback::ManualDate => {
                             if let Ok(target) = NaiveDate::parse_from_str(&val, "%Y-%m-%d") {
-                                let today = Local::now().date_naive();
+                                let today = ApuClock::now().date_naive();
                                 app.week_offset = week_offset_for_date(target, today);
                                 app.load_current_timetable();
                             } else {
@@ -2272,6 +2463,8 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                 if let Some(selected_idx) = app.intake_list_state.selected() {
                     if let Some(intake) = app.config.available_intakes.get(selected_idx).cloned() {
                         app.lookup = None;
+                        app.desired_lookup_key = None;
+                        app.latest_lookup_request = None;
                         app.config.intake = intake.clone();
                         let save_result = app.config.save();
                         app.load_current_timetable();
@@ -2396,12 +2589,38 @@ mod tests {
         buffer_text(&terminal)
     }
 
+    fn render_room_timeline(room: &RoomAvailability, width: u16, height: u16) -> String {
+        let backend = ratatui::backend::TestBackend::new(width, height);
+        let mut terminal = ratatui::Terminal::new(backend).expect("create test terminal");
+        terminal
+            .draw(|frame| draw_room_timeline(frame, room, frame.area()))
+            .expect("draw room timeline test UI");
+        buffer_text(&terminal)
+    }
+
+    #[test]
+    fn unknown_room_timeline_warns_instead_of_claiming_free() {
+        let room = RoomAvailability {
+            room: "E-05-01".into(),
+            status: RoomStatus::Unknown,
+            classes: vec![],
+        };
+
+        let output = render_room_timeline(&room, 80, 30);
+
+        assert!(output.contains("UNKNOWN"));
+        assert!(output.contains("do not assume"));
+        assert!(!output.contains("feel free"));
+    }
+
     #[test]
     fn today_tab_renders_next_class_exam_and_freshness_on_wide_terminal() {
         let (mut app, _rx) = test_app();
         app.tab = Tab::Today;
         app.classes = vec![class_row("TEST101")];
         app.exams = vec![exam("VALID")];
+        app.timetable_refreshed_at = Some(ApuClock::now());
+        app.exams_refreshed_at = Some(ApuClock::now());
         let week = NaiveDate::from_ymd_opt(2026, 11, 23).expect("valid week");
         let now = chrono::FixedOffset::east_opt(8 * 3600)
             .expect("UTC+8")
@@ -2426,6 +2645,36 @@ mod tests {
     }
 
     #[test]
+    fn timetable_error_survives_exam_success_and_renders() {
+        let (mut app, _rx) = test_app();
+        app.tab = Tab::Today;
+        app.latest_timetable_request = Some(1);
+        app.latest_exams_request = Some(2);
+        let timetable_key = app.current_timetable_key();
+        let exams_key = app.current_exams_key();
+
+        app.apply_response(WorkerResponse {
+            request_id: 1,
+            key: timetable_key,
+            outcome: ResponseOutcome::Error("synthetic timetable failure".into()),
+        });
+        app.apply_response(WorkerResponse {
+            request_id: 2,
+            key: exams_key,
+            outcome: ResponseOutcome::ExamsLoaded(vec![exam("VALID")]),
+        });
+
+        assert_eq!(
+            app.timetable_error.as_deref(),
+            Some("synthetic timetable failure")
+        );
+        assert!(app.exams_error.is_none());
+        let output = render_app(&mut app, 100, 30);
+        assert!(output.contains("synthetic timetable failure"));
+        assert!(!output.contains("No upcoming classes in the loaded week."));
+    }
+
+    #[test]
     fn today_tab_keeps_critical_status_on_narrow_terminal() {
         let (mut app, _rx) = test_app();
         app.tab = Tab::Today;
@@ -2435,6 +2684,34 @@ mod tests {
 
         assert!(output.contains("Today / Next"));
         assert!(output.contains("⚠ synthetic refresh error"));
+    }
+
+    #[test]
+    fn today_tab_compact_layout_keeps_freshness_and_refresh() {
+        let (mut app, _rx) = test_app();
+        app.tab = Tab::Today;
+        app.timetable_refreshed_at = Some(ApuClock::now());
+        app.exams_refreshed_at = Some(ApuClock::now());
+
+        for (width, height) in [(60, 20), (40, 20)] {
+            let output = render_app(&mut app, width, height);
+            assert!(output.contains("FRESHNESS"), "width {width}");
+            assert!(output.contains("[r] Quick refresh"), "width {width}");
+        }
+    }
+
+    #[test]
+    fn footer_wraps_long_error_before_key_hints() {
+        let (mut app, _rx) = test_app();
+        app.tab = Tab::Today;
+        app.status =
+            "⚠ synthetic timetable failure: complete error text that must remain visible".into();
+
+        for (width, height) in [(60, 20), (40, 20)] {
+            let output = render_app(&mut app, width, height);
+            assert!(output.contains("synthetic timetable"), "width {width}");
+            assert!(output.contains("complete error text"), "width {width}");
+        }
     }
 
     #[test]
@@ -2471,7 +2748,8 @@ mod tests {
                     group,
                     week
                 })
-                .expect("stale response still populates its keyed cache")[0]
+                .expect("stale response still populates its keyed cache")
+                .classes[0]
                 .module,
             "fresh"
         );
@@ -2495,6 +2773,51 @@ mod tests {
         assert_eq!(app.exams[0].module.as_deref(), Some("visible"));
     }
 
+    fn current_cache_key(app: &App) -> TimetableKey {
+        let RequestKey::Timetable {
+            intake,
+            group,
+            week,
+        } = app.current_timetable_key()
+        else {
+            panic!("expected timetable key");
+        };
+        TimetableKey {
+            intake,
+            group,
+            week,
+        }
+    }
+
+    #[test]
+    fn timetable_cache_hit_preserves_original_refresh_time() {
+        let (mut app, _rx) = test_app();
+        let refreshed_at = ApuClock::now() - chrono::Duration::hours(2);
+        app.classes_cache.insert(
+            current_cache_key(&app),
+            CachedTimetable {
+                classes: vec![class_row("cached")],
+                refreshed_at: Some(refreshed_at),
+            },
+        );
+
+        app.load_current_timetable();
+
+        assert_eq!(app.timetable_refreshed_at, Some(refreshed_at));
+        assert_eq!(app.classes[0].module, "cached");
+    }
+
+    #[test]
+    fn new_week_request_clears_previous_freshness() {
+        let (mut app, _rx) = test_app();
+        app.timetable_refreshed_at = Some(ApuClock::now());
+        app.week_offset += 1;
+
+        app.load_current_timetable();
+
+        assert!(app.timetable_refreshed_at.is_none());
+    }
+
     #[test]
     fn starting_new_timetable_request_clears_old_visible_rows() {
         let (mut app, rx) = test_app();
@@ -2506,6 +2829,39 @@ mod tests {
         assert!(app.loading);
         let request = rx.recv().expect("timetable request");
         assert!(matches!(request.key, RequestKey::Timetable { .. }));
+    }
+
+    #[test]
+    fn beginning_lookup_makes_old_timetable_response_stale() {
+        let (mut app, rx) = test_app();
+        app.load_current_timetable();
+        let old_request = rx.recv().expect("old timetable request");
+
+        app.begin_lookup("INTLOOK".into());
+        app.apply_response(WorkerResponse {
+            request_id: old_request.request_id,
+            key: old_request.key,
+            outcome: ResponseOutcome::TimetableLoaded(vec![class_row("stale")]),
+        });
+
+        assert!(app.classes.is_empty());
+    }
+
+    #[test]
+    fn beginning_profile_sync_makes_old_lookup_response_stale() {
+        let (mut app, rx) = test_app();
+        app.begin_lookup("INTLOOK".into());
+        let old_request = rx.recv().expect("old lookup request");
+
+        app.begin_profile_sync("TPNEW".into());
+        app.apply_response(WorkerResponse {
+            request_id: old_request.request_id,
+            key: old_request.key,
+            outcome: ResponseOutcome::QuickLookupExams(vec![exam("stale")]),
+        });
+
+        assert!(app.exams.is_empty());
+        assert!(app.lookup.is_none());
     }
 
     #[test]
@@ -2578,6 +2934,16 @@ mod tests {
         assert_eq!(
             parse_time_to_minutes(Some("2026-12-01T😀:30:00"), None),
             None
+        );
+    }
+
+    #[test]
+    fn monday_of_offset_uses_injected_apu_date() {
+        let apu_monday = NaiveDate::from_ymd_opt(2026, 11, 23).expect("valid APU Monday");
+        assert_eq!(monday_of_offset_at(0, apu_monday), apu_monday);
+        assert_eq!(
+            monday_of_offset_at(-1, apu_monday),
+            NaiveDate::from_ymd_opt(2026, 11, 16).unwrap()
         );
     }
 
@@ -2663,7 +3029,7 @@ mod tests {
             "</table>",
         );
 
-        let rows = parse_timetable_html(html);
+        let rows = parse_timetable_html(html).expect("parse synthetic timetable");
 
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].room, "E-05-01");
