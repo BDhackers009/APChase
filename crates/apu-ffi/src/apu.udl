@@ -177,5 +177,5 @@ interface ApuEngine {
     ClassEvent? next_class(string now);
 
     [Throws=EngineError]
-    void close();
+    void shutdown();
 };

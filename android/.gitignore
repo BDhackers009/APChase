@@ -1,0 +1,9 @@
+local.properties
+.gradle/
+.kotlin/
+build/
+**/build/
+app/src/main/java/com/bdhackers/aputui/engine/
+app/src/main/jniLibs/
+*.iml
+.idea/

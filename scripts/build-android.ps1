@@ -41,8 +41,8 @@ function Find-Ndk {
     if (-not (Test-Path $NdkRoot)) {
         Fail "set ANDROID_NDK_HOME to an Android NDK r28 or newer"
     }
-    $Candidate = Get-ChildItem -Path $NdkRoot -Directory \
-        | Sort-Object { [version]$_.Name } \
+    $Candidate = Get-ChildItem -Path $NdkRoot -Directory `
+        | Sort-Object { [version]$_.Name } `
         | Select-Object -Last 1
     if (-not $Candidate) {
         Fail "set ANDROID_NDK_HOME to an Android NDK r28 or newer"

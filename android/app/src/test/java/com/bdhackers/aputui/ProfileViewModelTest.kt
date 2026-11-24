@@ -1,0 +1,201 @@
+package com.bdhackers.aputui
+
+import com.bdhackers.aputui.data.ApuRepository
+import com.bdhackers.aputui.engine.EngineConfig
+import com.bdhackers.aputui.engine.Profile
+import com.bdhackers.aputui.profile.ProfileViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProfileViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setMainDispatcher() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun resetMainDispatcher() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun freshInstallLoadsAnUnconfiguredProfile() = runTest(dispatcher) {
+        val viewModel = ProfileViewModel(FakeRepository())
+
+        assertTrue(viewModel.state.value.isLoading)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.isLoading)
+        assertFalse(viewModel.state.value.hasProfile)
+        assertEquals("", viewModel.state.value.tp)
+        assertNull(viewModel.state.value.loadError)
+    }
+
+    @Test
+    fun blankTpShowsValidationWithoutSyncing() = runTest(dispatcher) {
+        val repository = FakeRepository()
+        val viewModel = ProfileViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.onTpChange("   ")
+        viewModel.continueWithTp()
+        advanceUntilIdle()
+
+        assertEquals("Enter your TP number.", viewModel.state.value.tpError)
+        assertNull(repository.syncedTp)
+        assertFalse(viewModel.state.value.hasProfile)
+    }
+
+    @Test
+    fun successfulSyncTrimsTpAndSavesLatestIntakeAndGroup() = runTest(dispatcher) {
+        val repository = FakeRepository()
+        val viewModel = ProfileViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.onTpChange("  TEST-TP  ")
+        viewModel.continueWithTp()
+        advanceUntilIdle()
+
+        assertEquals("TEST-TP", repository.syncedTp)
+        val saved = requireNotNull(repository.savedConfig)
+        assertEquals("TEST-TP", saved.tp)
+        assertEquals("INTAKE-NEW", saved.intake)
+        assertEquals("GROUP-TEST", saved.group)
+        assertEquals(listOf("INTAKE-OLD", "INTAKE-NEW"), saved.availableIntakes)
+        assertTrue(viewModel.state.value.hasProfile)
+        assertFalse(viewModel.state.value.isSaving)
+        assertNull(viewModel.state.value.syncError)
+    }
+
+    @Test
+    fun syncFailureKeepsOnboardingAndShowsSafeError() = runTest(dispatcher) {
+        val repository = FakeRepository(
+            syncResult = Result.failure(IllegalStateException("synthetic upstream failure")),
+        )
+        val viewModel = ProfileViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.onTpChange("TEST-TP")
+        viewModel.continueWithTp()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.hasProfile)
+        assertFalse(viewModel.state.value.isSaving)
+        assertEquals(
+            "Couldn't sync your profile. Check your connection and try again.",
+            viewModel.state.value.syncError,
+        )
+        assertNull(repository.savedConfig)
+    }
+
+    @Test
+    fun saveFailureDoesNotClaimOnboardingIsComplete() = runTest(dispatcher) {
+        val repository = FakeRepository(
+            saveResult = Result.failure(IllegalStateException("synthetic save failure")),
+        )
+        val viewModel = ProfileViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.onTpChange("TEST-TP")
+        viewModel.continueWithTp()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.hasProfile)
+        assertEquals(
+            "Profile synced, but couldn't be saved. Try again.",
+            viewModel.state.value.syncError,
+        )
+    }
+
+    @Test
+    fun loadFailureCanBeRetried() = runTest(dispatcher) {
+        val repository = FakeRepository(
+            loadResult = Result.failure(IllegalStateException("synthetic load failure")),
+        )
+        val viewModel = ProfileViewModel(repository)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.isLoading)
+        assertEquals("Couldn't load your profile. Try again.", viewModel.state.value.loadError)
+
+        repository.loadResult = Result.success(emptyConfig())
+        viewModel.retryLoad()
+        advanceUntilIdle()
+
+        assertNull(viewModel.state.value.loadError)
+        assertFalse(viewModel.state.value.hasProfile)
+    }
+
+    @Test
+    fun editingTpClearsValidationAndPreviousSyncError() = runTest(dispatcher) {
+        val repository = FakeRepository(
+            syncResult = Result.failure(IllegalStateException("synthetic upstream failure")),
+        )
+        val viewModel = ProfileViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.continueWithTp()
+        advanceUntilIdle()
+        viewModel.onTpChange("TEST-TP")
+
+        assertNull(viewModel.state.value.tpError)
+        assertNull(viewModel.state.value.syncError)
+        assertEquals("TEST-TP", viewModel.state.value.tp)
+    }
+}
+
+private fun emptyConfig() = EngineConfig(
+    tp = "",
+    intake = "",
+    group = "",
+    availableIntakes = emptyList(),
+)
+
+private fun syntheticProfile() = Profile(
+    intakes = listOf("INTAKE-OLD", "INTAKE-NEW"),
+    group = "GROUP-TEST",
+)
+
+private class FakeRepository(
+    var loadResult: Result<EngineConfig> = Result.success(emptyConfig()),
+    private val syncResult: Result<Profile> = Result.success(syntheticProfile()),
+    private val saveResult: Result<Unit> = Result.success(Unit),
+) : ApuRepository {
+    var syncedTp: String? = null
+        private set
+    var savedConfig: EngineConfig? = null
+        private set
+    var closeCalls = 0
+        private set
+
+    override suspend fun loadConfig(): EngineConfig = loadResult.getOrThrow()
+
+    override suspend fun saveConfig(config: EngineConfig) {
+        saveResult.getOrThrow()
+        savedConfig = config
+    }
+
+    override suspend fun syncProfile(tp: String): Profile {
+        syncedTp = tp
+        return syncResult.getOrThrow()
+    }
+
+    override fun close() {
+        closeCalls += 1
+    }
+}

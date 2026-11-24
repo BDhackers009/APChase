@@ -365,7 +365,7 @@ impl ApuEngine {
         })
     }
 
-    pub fn close(&self) -> Result<(), Arc<EngineError>> {
+    pub fn shutdown(&self) -> Result<(), Arc<EngineError>> {
         self.catch_ffi(|| {
             let already_closed = self.closed.swap(true, Ordering::SeqCst);
             let mut engine = self.lock_engine_recovering_poison();
@@ -774,7 +774,7 @@ mod tests {
     }
 
     #[test]
-    fn close_marks_the_engine_closed_for_every_later_call() {
+    fn shutdown_marks_the_engine_closed_for_every_later_call() {
         let dir = TestDir::new();
         let engine = ApuEngine::new(
             dir.0.join("config").to_string_lossy().into_owned(),
@@ -782,22 +782,22 @@ mod tests {
         )
         .expect("create engine");
 
-        engine.close().expect("close engine");
+        engine.shutdown().expect("shut down engine");
         let load_error = engine
             .load_config()
             .expect_err("closed engine must reject loads");
-        let close_error = engine
-            .close()
-            .expect_err("closed engine must reject another close");
+        let shutdown_error = engine
+            .shutdown()
+            .expect_err("closed engine must reject another shutdown");
 
         assert_eq!(load_error.code(), "closed");
         assert_eq!(load_error.message(), "engine is closed");
-        assert_eq!(close_error.code(), "closed");
-        assert_eq!(close_error.message(), "engine is closed");
+        assert_eq!(shutdown_error.code(), "closed");
+        assert_eq!(shutdown_error.message(), "engine is closed");
     }
 
     #[test]
-    fn caught_panic_fails_closed_and_close_remains_reliable() {
+    fn caught_panic_fails_closed_and_shutdown_remains_reliable() {
         let dir = TestDir::new();
         let engine = ApuEngine::new(
             dir.0.join("config").to_string_lossy().into_owned(),
@@ -814,15 +814,15 @@ mod tests {
         let load_error = engine
             .load_config()
             .expect_err("engine must fail closed after a caught panic");
-        let close_error = engine
-            .close()
-            .expect_err("close must report the already closed engine");
+        let shutdown_error = engine
+            .shutdown()
+            .expect_err("shutdown must report the already closed engine");
 
         assert_eq!(panic_error.code(), "unknown");
         assert_eq!(load_error.code(), "closed");
         assert_eq!(load_error.message(), "engine is closed");
-        assert_eq!(close_error.code(), "closed");
-        assert_eq!(close_error.message(), "engine is closed");
+        assert_eq!(shutdown_error.code(), "closed");
+        assert_eq!(shutdown_error.message(), "engine is closed");
     }
 
     #[test]
@@ -842,14 +842,14 @@ mod tests {
         let load_error = engine
             .load_config()
             .expect_err("poisoned engine must fail closed");
-        let close_error = engine
-            .close()
-            .expect_err("close must recover the poisoned lock and report closed");
+        let shutdown_error = engine
+            .shutdown()
+            .expect_err("shutdown must recover the poisoned lock and report closed");
 
         assert_eq!(load_error.code(), "closed");
         assert_eq!(load_error.message(), "engine is closed");
-        assert_eq!(close_error.code(), "closed");
-        assert_eq!(close_error.message(), "engine is closed");
+        assert_eq!(shutdown_error.code(), "closed");
+        assert_eq!(shutdown_error.message(), "engine is closed");
     }
 
     #[test]
