@@ -40,7 +40,7 @@ The phone UI should answer the daily questions quickly: what class is next, wher
 - Current reusable modules are `src/config.rs`, `src/portal.rs`, `src/campus.rs`, and `src/daily.rs`.
 - `src/main.rs` currently owns both engine state and Ratatui selection/input state.
 - APU schedules use Malaysia time, UTC+8, regardless of the device timezone.
-- Development machine has Android SDK 35/36, NDK 27, JDK 17/21, and ADB.
+- Development machine has Android SDK 35/36, NDK 27, JDK 17/21, and ADB. The APK build will use NDK r28 or newer for 16 KB page alignment.
 - Test phone is a Samsung SM-A346E on Android 15 with `arm64-v8a` and `armeabi-v7a`.
 - The GitHub repository is private, so release links require authentication.
 
@@ -101,7 +101,7 @@ The root `apu-tui` package depends on `apu-core` and keeps Ratatui/Crossterm onl
 - Campus schedule indexing and room availability.
 - Stable error values that can be shown to users without leaking upstream response bodies.
 
-The first API remains synchronous. Blocking network calls are made from Kotlin's IO dispatcher and from the existing TUI worker. A Tokio runtime is not introduced unless profiling shows it is needed.
+The first API remains synchronous. Blocking network and disk calls run on a bounded Android engine dispatcher, never the main thread. CPU-heavy parsing and indexing run on `Dispatchers.Default`. A Tokio runtime is not introduced unless profiling shows it is needed.
 
 Proposed engine interface:
 
@@ -124,16 +124,18 @@ The core does not own global mutable singleton state. Each operation receives th
 - Records for config, profile, class, exam, room, freshness, and daily snapshot.
 - Functions for the engine operations above.
 - Errors as stable Kotlin exception types or error records.
+- An application-scoped engine object with explicit `close()` for deterministic native cleanup.
 - No Ratatui types, channels, UI selection state, or raw HTTP responses.
 
-UniFFI generates Kotlin bindings during the Gradle build. The NDK-built `.so` files are placed in `jniLibs` for `arm64-v8a` and `armeabi-v7a`.
+UniFFI 0.32.2 generates Kotlin bindings backed by its JNA AAR during the Gradle build. Pin UniFFI, JNA, and coroutine versions together. The NDK-built `.so` files are placed in `jniLibs` for `arm64-v8a` and `armeabi-v7a`.
 
 ### Android app
 
 - Package proposal: `com.bdhackers.aputui`.
 - One Activity with Jetpack Compose and Material 3.
 - `ViewModel` plus `StateFlow` for screen state.
-- Repository layer calls UniFFI on `Dispatchers.IO`.
+- Repository layer calls UniFFI on a bounded engine dispatcher, with CPU-heavy work on `Dispatchers.Default`.
+- One application-scoped engine instance, closed deterministically when no longer needed.
 - Bottom navigation with five destinations: Today, Timetable, Exams, Rooms, Profile.
 - Pull-to-refresh and explicit last-updated labels.
 - Cached data remains visible while a refresh fails.
@@ -196,8 +198,9 @@ Design rules:
 
 ## Storage and privacy
 
-- Android passes `context.filesDir` and `context.cacheDir` into the engine.
-- Config and personal schedule caches stay in app-private storage.
+- Android passes `context.noBackupFilesDir` and `context.cacheDir` into the engine.
+- Config and personal schedule snapshots stay in app-private storage excluded from cloud backup.
+- The regenerable campus dataset stays in `cacheDir`.
 - No credentials, tokens, personal data, or upstream bodies in logs.
 - All portal requests remain HTTPS with normal certificate validation.
 - No cleartext traffic, LAN binding, CORS, or localhost server.
@@ -219,7 +222,9 @@ Design rules:
 ## Build and release
 
 - Gradle wrapper, AGP, and Kotlin versions pinned in the repository.
-- `minSdk 24`, `compileSdk`/`targetSdk` aligned with Android 35 or 36 after compatibility checks.
+- `minSdk 24`, `compileSdk 37`, and `targetSdk 36` after compatibility checks.
+- Use NDK r28 or newer and verify 16 KB ELF alignment plus `zipalign -c -P 16 -v 4`.
+- Build the FFI library with panic unwinding and catch panics before crossing the FFI boundary; the desktop binary may keep `panic = "abort"`.
 - GitHub Actions builds the Rust libraries with `cargo-ndk`, generates UniFFI bindings, and builds installable debug-signed APKs plus release-unsigned APKs.
 - The first installable Android release asset is debug-signed. A production-signed APK is added only after the user provides a keystore stored as GitHub Actions secrets.
 - Release APKs are attached to GitHub Releases alongside desktop binaries.
@@ -273,6 +278,9 @@ Each stage lands with tests and a device-verifiable result.
 - Jetpack Compose navigation bar: https://developer.android.com/develop/ui/compose/designsystems/material3
 - Compose state hoisting and StateFlow: https://developer.android.com/develop/ui/compose/state-hoisting
 - Android touch-target guidance: https://developer.android.com/guide/topics/ui/accessibility/apps#touch-target
+- Android app-specific storage and backup: https://developer.android.com/training/data-storage/app-specific
+- Android 16 KB page sizes: https://developer.android.com/guide/practices/page-sizes
+- UniFFI Kotlin lifetimes: https://github.com/mozilla/uniffi-rs/blob/v0.32.2/docs/manual/src/kotlin/lifetimes.md
 
 ## Approval gate
 
