@@ -1,5 +1,8 @@
+mod config;
+
 use anyhow::Result;
 use chrono::{Datelike, Duration, Local, NaiveDate, Timelike, Weekday};
+use config::Config;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
@@ -20,39 +23,6 @@ use std::{
     thread,
     time::{Duration as StdDuration, Instant},
 };
-
-// ==============================================================================
-// Configuration
-// ==============================================================================
-
-#[derive(Default, Clone, Serialize, Deserialize)]
-struct Config {
-    tp: String,
-    intake: String,
-    group: String,
-    #[serde(default)]
-    available_intakes: Vec<String>,
-}
-
-impl Config {
-    fn path() -> PathBuf {
-        dirs::home_dir().unwrap_or_default().join(".apu_tui.json")
-    }
-
-    fn load() -> Self {
-        fs::read_to_string(Self::path())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    }
-
-    fn save(&self) {
-        let _ = fs::write(
-            Self::path(),
-            serde_json::to_string_pretty(self).unwrap_or_default(),
-        );
-    }
-}
 
 // ==============================================================================
 // Data Models
@@ -2286,13 +2256,16 @@ fn run(
                     app.config.intake = selected_intake.clone();
                     app.config.group = group;
                     app.config.available_intakes = intakes;
-                    if save {
-                        app.config.save();
-                    }
-                    app.status = format!("Loaded profile for {tp} ({})", app.config.intake);
+                    let save_result = if save { Some(app.config.save()) } else { None };
                     app.sync_intake_selection();
                     app.load_current_timetable();
                     app.load_current_exams();
+                    app.status = match save_result {
+                        Some(Err(err)) => {
+                            format!("⚠ Loaded profile for {tp}, but config save failed: {err}")
+                        }
+                        _ => format!("Loaded profile for {tp} ({})", app.config.intake),
+                    };
                 }
                 WorkerResponse::TimetableLoaded {
                     intake,
@@ -2639,10 +2612,15 @@ fn handle_key(app: &mut App, code: KeyCode) -> Result<()> {
                     if let Some(intake) = app.config.available_intakes.get(selected_idx).cloned() {
                         app.lookup = None;
                         app.config.intake = intake.clone();
-                        app.config.save();
-                        app.status = format!("Active intake switched to {intake}");
+                        let save_result = app.config.save();
                         app.load_current_timetable();
                         app.load_current_exams();
+                        app.status = match save_result {
+                            Ok(()) => format!("Active intake switched to {intake}"),
+                            Err(err) => format!(
+                                "⚠ Intake switched for this session, but config save failed: {err}"
+                            ),
+                        };
                     }
                 }
             }
