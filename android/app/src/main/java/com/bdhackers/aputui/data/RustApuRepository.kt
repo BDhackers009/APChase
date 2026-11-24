@@ -6,48 +6,100 @@ import com.bdhackers.aputui.engine.EngineConfig
 import com.bdhackers.aputui.engine.Profile
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class RustApuRepository(private val engine: ApuEngine) : ApuRepository {
-    private val engineDispatcher = Dispatchers.IO.limitedParallelism(2)
+internal interface EngineOperations {
+    fun loadConfig(): EngineConfig
+    fun saveConfig(config: EngineConfig)
+    fun syncProfile(tp: String): Profile
+    fun shutdown()
+    fun close()
+}
+
+private class ApuEngineOperations(private val engine: ApuEngine) : EngineOperations {
+    override fun loadConfig(): EngineConfig = engine.loadConfig()
+    override fun saveConfig(config: EngineConfig) = engine.saveConfig(config)
+    override fun syncProfile(tp: String): Profile = engine.syncProfile(tp)
+    override fun shutdown() = engine.shutdown()
+    override fun close() = engine.close()
+}
+
+class RustApuRepository internal constructor(
+    private val engineFactory: () -> EngineOperations,
+    private val engineDispatcher: CoroutineDispatcher,
+) : ApuRepository {
+    constructor(engine: ApuEngine) : this(
+        engineFactory = { ApuEngineOperations(engine) },
+        engineDispatcher = Dispatchers.IO.limitedParallelism(2),
+    )
+
+    private val engineMutex = Mutex()
+    private var engine: EngineOperations? = null
     private val closed = AtomicBoolean(false)
 
-    override suspend fun loadConfig(): EngineConfig = engineCall { engine.loadConfig() }
+    override suspend fun loadConfig(): EngineConfig = engineCall { it.loadConfig() }
 
     override suspend fun saveConfig(config: EngineConfig) {
-        engineCall { engine.saveConfig(config) }
+        engineCall { it.saveConfig(config) }
     }
 
-    override suspend fun syncProfile(tp: String): Profile = engineCall { engine.syncProfile(tp) }
+    override suspend fun syncProfile(tp: String): Profile = engineCall { it.syncProfile(tp) }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        runBlocking(engineDispatcher) {
-            runCatching { engine.shutdown() }
-            engine.close()
+        runBlocking {
+            withContext(engineDispatcher) {
+                val currentEngine = engineMutex.withLock { engine }
+                if (currentEngine != null) {
+                    runCatching { currentEngine.shutdown() }
+                    currentEngine.close()
+                }
+            }
         }
     }
 
-    private suspend fun <T> engineCall(block: () -> T): T {
+    private suspend fun <T> engineCall(block: (EngineOperations) -> T): T {
         check(!closed.get()) { "repository is closed" }
         return withContext(engineDispatcher) {
             check(!closed.get()) { "repository is closed" }
-            block()
+            val currentEngine = engineMutex.withLock {
+                check(!closed.get()) { "repository is closed" }
+                engine ?: engineFactory().also { engine = it }
+            }
+            block(currentEngine)
         }
     }
 
     companion object {
         fun create(context: Context): RustApuRepository {
             val appContext = context.applicationContext
-            val configDir = File(appContext.noBackupFilesDir, "apu-tui")
-            val cacheDir = File(appContext.cacheDir, "apu-tui")
-            configDir.mkdirs()
-            cacheDir.mkdirs()
-            return RustApuRepository(
-                ApuEngine(configDir.absolutePath, cacheDir.absolutePath),
+            return create(
+                configDir = File(appContext.noBackupFilesDir, "apu-tui"),
+                cacheDir = File(appContext.cacheDir, "apu-tui"),
+                engineFactory = { configPath, cachePath ->
+                    ApuEngineOperations(ApuEngine(configPath, cachePath))
+                },
+                dispatcher = Dispatchers.IO.limitedParallelism(2),
             )
         }
+
+        internal fun create(
+            configDir: File,
+            cacheDir: File,
+            engineFactory: (String, String) -> EngineOperations,
+            dispatcher: CoroutineDispatcher,
+        ): RustApuRepository = RustApuRepository(
+            engineFactory = {
+                configDir.mkdirs()
+                cacheDir.mkdirs()
+                engineFactory(configDir.absolutePath, cacheDir.absolutePath)
+            },
+            engineDispatcher = dispatcher,
+        )
     }
 }

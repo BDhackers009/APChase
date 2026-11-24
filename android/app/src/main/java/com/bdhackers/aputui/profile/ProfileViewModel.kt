@@ -64,6 +64,7 @@ class ProfileViewModel(private val repository: ApuRepository) : ViewModel() {
     }
 
     fun onTpChange(value: String) {
+        if (_state.value.isSaving) return
         _state.update {
             it.copy(tp = value, tpError = null, syncError = null)
         }
@@ -121,7 +122,6 @@ class ProfileViewModel(private val repository: ApuRepository) : ViewModel() {
                 it.copy(
                     isSaving = false,
                     hasProfile = true,
-                    tp = updatedConfig.tp,
                     intake = updatedConfig.intake,
                     group = updatedConfig.group,
                     availableIntakes = updatedConfig.availableIntakes,

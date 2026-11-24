@@ -3,6 +3,7 @@ package com.bdhackers.aputui
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -31,12 +32,14 @@ class OnboardingScreenTest {
 
     @Test
     fun freshInstallShowsTpFieldAndContinueButton() {
+        awaitOnboarding()
         composeRule.onNodeWithText("TP number").assertIsDisplayed()
         composeRule.onNodeWithText("Continue").assertIsDisplayed()
     }
 
     @Test
     fun emptyTpShowsValidationInsteadOfOpeningToday() {
+        awaitOnboarding()
         composeRule.onNodeWithText("Continue").performClick()
 
         composeRule.onNodeWithText("Enter your TP number.").assertIsDisplayed()
@@ -46,6 +49,7 @@ class OnboardingScreenTest {
 
     @Test
     fun softKeyboardLeavesContinueVisible() {
+        awaitOnboarding()
         composeRule.onNodeWithText("TP number").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000) {
             val rootInsets = ViewCompat.getRootWindowInsets(composeRule.activity.window.decorView)
@@ -57,5 +61,11 @@ class OnboardingScreenTest {
         assertTrue((buttonBounds.bottom - buttonBounds.top).value >= 48f)
         assertTrue(buttonBounds.bottom.value <= rootBounds.bottom.value)
         composeRule.onNodeWithText("Continue").assertIsDisplayed()
+    }
+
+    private fun awaitOnboarding() {
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("TP number").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 }

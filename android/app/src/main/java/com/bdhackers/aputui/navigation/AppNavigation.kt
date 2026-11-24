@@ -223,6 +223,7 @@ private fun OnboardingForm(
         OutlinedTextField(
             value = state.tp,
             onValueChange = onTpChange,
+            enabled = !state.isSaving,
             label = { Text("TP number") },
             singleLine = true,
             isError = state.tpError != null,

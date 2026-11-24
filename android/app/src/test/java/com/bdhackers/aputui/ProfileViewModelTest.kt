@@ -4,11 +4,13 @@ import com.bdhackers.aputui.data.ApuRepository
 import com.bdhackers.aputui.engine.EngineConfig
 import com.bdhackers.aputui.engine.Profile
 import com.bdhackers.aputui.profile.ProfileViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -80,6 +82,27 @@ class ProfileViewModelTest {
         assertTrue(viewModel.state.value.hasProfile)
         assertFalse(viewModel.state.value.isSaving)
         assertNull(viewModel.state.value.syncError)
+    }
+
+    @Test
+    fun tpCannotChangeDuringSyncAndSavedValueIsNotWrittenBack() = runTest(dispatcher) {
+        val saveGate = CompletableDeferred<Unit>()
+        val repository = FakeRepository(saveGate = saveGate)
+        val viewModel = ProfileViewModel(repository)
+        advanceUntilIdle()
+
+        viewModel.onTpChange("TEST-TP")
+        viewModel.continueWithTp()
+        runCurrent()
+        assertTrue(viewModel.state.value.isSaving)
+
+        viewModel.onTpChange("OTHER-TP")
+        assertEquals("TEST-TP", viewModel.state.value.tp)
+
+        saveGate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("TEST-TP", viewModel.state.value.tp)
+        assertEquals("TEST-TP", repository.savedConfig?.tp)
     }
 
     @Test
@@ -175,6 +198,7 @@ private class FakeRepository(
     var loadResult: Result<EngineConfig> = Result.success(emptyConfig()),
     private val syncResult: Result<Profile> = Result.success(syntheticProfile()),
     private val saveResult: Result<Unit> = Result.success(Unit),
+    private val saveGate: CompletableDeferred<Unit>? = null,
 ) : ApuRepository {
     var syncedTp: String? = null
         private set
@@ -186,6 +210,7 @@ private class FakeRepository(
     override suspend fun loadConfig(): EngineConfig = loadResult.getOrThrow()
 
     override suspend fun saveConfig(config: EngineConfig) {
+        saveGate?.await()
         saveResult.getOrThrow()
         savedConfig = config
     }
