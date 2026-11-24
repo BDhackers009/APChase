@@ -1,8 +1,15 @@
 package com.bdhackers.aputui
 
 import com.bdhackers.aputui.data.ApuRepository
+import com.bdhackers.aputui.engine.ClassEvent
+import com.bdhackers.aputui.engine.DailySnapshot
 import com.bdhackers.aputui.engine.EngineConfig
+import com.bdhackers.aputui.engine.Exam
+import com.bdhackers.aputui.engine.ExamSnapshot
+import com.bdhackers.aputui.engine.Freshness
 import com.bdhackers.aputui.engine.Profile
+import com.bdhackers.aputui.engine.TimetableClass
+import com.bdhackers.aputui.engine.TimetableSnapshot
 import com.bdhackers.aputui.profile.ProfileViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -219,6 +226,26 @@ private class FakeRepository(
         syncedTp = tp
         return syncResult.getOrThrow()
     }
+
+    override suspend fun cachedTimetable(intake: String, group: String, week: String): TimetableSnapshot? = null
+
+    override suspend fun refreshTimetable(intake: String, group: String, week: String): TimetableSnapshot =
+        error("profile tests do not refresh timetables")
+
+    override suspend fun cachedExams(intake: String): ExamSnapshot? = null
+
+    override suspend fun refreshExams(intake: String): ExamSnapshot = error("profile tests do not refresh exams")
+
+    override suspend fun dailySnapshot(
+        classes: List<TimetableClass>,
+        exams: List<Exam>,
+        week: String,
+        now: String,
+        freshness: Freshness,
+    ): DailySnapshot = error("profile tests do not build daily snapshots")
+
+    override suspend fun nextClass(now: String): ClassEvent? =
+        error("profile tests do not select classes")
 
     override fun close() {
         closeCalls += 1

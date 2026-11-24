@@ -1,0 +1,360 @@
+package com.bdhackers.aputui
+
+import com.bdhackers.aputui.data.ApuRepository
+import com.bdhackers.aputui.engine.ClassEvent
+import com.bdhackers.aputui.engine.DailySnapshot
+import com.bdhackers.aputui.engine.EngineConfig
+import com.bdhackers.aputui.engine.Exam
+import com.bdhackers.aputui.engine.ExamEvent
+import com.bdhackers.aputui.engine.ExamSnapshot
+import com.bdhackers.aputui.engine.Freshness
+import com.bdhackers.aputui.engine.Profile
+import com.bdhackers.aputui.engine.TimetableClass
+import com.bdhackers.aputui.engine.TimetableSnapshot
+import com.bdhackers.aputui.today.TodayViewModel
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TodayViewModelTest {
+    private val fixedClock = Clock.fixed(Instant.parse("2026-11-25T02:00:00Z"), ZoneOffset.UTC)
+
+    @After
+    fun resetMainDispatcher() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun cachedDataIsEmittedBeforeBackgroundRefreshCompletes() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val refreshGate = CompletableDeferred<Unit>()
+        val repository = FakeTodayRepository(refreshGate = refreshGate)
+        val viewModel = TodayViewModel(
+            repository = repository,
+            clock = fixedClock,
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        runCurrent()
+
+        assertEquals(listOf(todayClass), viewModel.state.value.todayClasses)
+        assertEquals(todayClass, viewModel.state.value.nextClass)
+        assertEquals(nextExam, viewModel.state.value.nextExam)
+        assertEquals(3_600L, viewModel.state.value.timetableFreshness.ageSeconds)
+        assertEquals(7_200L, viewModel.state.value.examFreshness.ageSeconds)
+        assertEquals(2u, viewModel.state.value.unknownExamCount)
+        assertTrue(viewModel.state.value.loading)
+        assertFalse(viewModel.state.value.stale)
+        assertNull(viewModel.state.value.error)
+        assertEquals(1, repository.refreshCalls)
+
+        refreshGate.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.loading)
+    }
+
+    @Test
+    fun failedRefreshPreservesCachedDataAndMarksItStale() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = FakeTodayRepository(failRefreshes = true, selectedNextClass = null)
+        val viewModel = TodayViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
+
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(listOf(todayClass), state.todayClasses)
+        assertEquals(todayClass, state.nextClass)
+        assertEquals(nextExam, state.nextExam)
+        assertEquals(2u, state.unknownExamCount)
+        assertTrue(state.offline)
+        assertTrue(state.stale)
+        assertTrue(state.timetableFreshness.stale)
+        assertTrue(state.examFreshness.stale)
+        assertEquals("Couldn't refresh. Showing saved data.", state.error)
+        assertFalse(state.loading)
+    }
+
+    @Test
+    fun engineSelectsTheFollowingWeekClassUsingFixedApuTime() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val engineSelection = followingWeekClass.copy(start = "2026-11-30T13:00:00+08:00")
+        val repository = FakeTodayRepository(
+            cachedCurrent = cachedTimetable.copy(classes = emptyList()),
+            currentDaily = emptyDaily,
+            selectedNextClass = engineSelection,
+        )
+        val viewModel = TodayViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
+
+        advanceUntilIdle()
+
+        assertEquals(engineSelection, viewModel.state.value.nextClass)
+        assertEquals(listOf("2026-11-23", "2026-11-30"), repository.weeksRequested)
+        assertEquals("2026-11-25T10:00:00+08:00", repository.nextClassNow)
+        assertEquals("2026-11-25T10:00:00+08:00", repository.dailyNowStrings.first())
+    }
+
+    @Test
+    fun noClassesOrExamsProducesAnEmptyStateWithoutAnError() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = FakeTodayRepository(
+            cachedCurrent = cachedTimetable.copy(classes = emptyList()),
+            cachedExamSnapshot = cachedExams.copy(exams = emptyList()),
+            currentDaily = emptyDaily,
+            adjacentDaily = emptyDaily,
+            selectedNextClass = null,
+        )
+        val viewModel = TodayViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
+
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertNull(state.nextClass)
+        assertTrue(state.todayClasses.isEmpty())
+        assertNull(state.nextExam)
+        assertEquals(0u, state.unknownExamCount)
+        assertFalse(state.stale)
+        assertNull(state.error)
+        assertFalse(state.loading)
+    }
+
+    @Test
+    fun everyRepositoryCallRunsOnTheWorkDispatcher() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val workDispatcher = StandardTestDispatcher(testScheduler)
+        val repository = FakeTodayRepository()
+        val viewModel = TodayViewModel(repository, fixedClock, workDispatcher)
+
+        advanceUntilIdle()
+
+        assertTrue(repository.callContexts.isNotEmpty())
+        assertTrue(repository.callContexts.all { it.second == workDispatcher })
+        assertTrue(repository.callContexts.none { it.second == Dispatchers.Main })
+        assertFalse(viewModel.state.value.loading)
+    }
+
+    @Test
+    fun snapshotsOlderThanOneDayRemainStaleAfterAFailedRefresh() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = FakeTodayRepository(
+            cachedCurrent = cachedTimetable.copy(stale = true),
+            cachedExamSnapshot = cachedExams.copy(stale = true),
+            currentDaily = cachedDaily.copy(timetableAgeSeconds = 86_400L, examAgeSeconds = 90_000L),
+            failRefreshes = true,
+        )
+        val viewModel = TodayViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
+
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.stale)
+        assertEquals(86_400L, viewModel.state.value.timetableFreshness.ageSeconds)
+        assertEquals(90_000L, viewModel.state.value.examFreshness.ageSeconds)
+    }
+
+    @Test
+    fun refreshCanRecoverAfterAnOfflineFailure() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = FakeTodayRepository(failRefreshes = true, selectedNextClass = null)
+        val viewModel = TodayViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.offline)
+
+        repository.failRefreshes = false
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.offline)
+        assertFalse(viewModel.state.value.stale)
+        assertNull(viewModel.state.value.error)
+        assertFalse(viewModel.state.value.loading)
+    }
+}
+
+private val config = EngineConfig(
+    tp = "",
+    intake = "INTAKE-TEST",
+    group = "GROUP-TEST",
+    availableIntakes = listOf("INTAKE-TEST"),
+)
+
+private val todayClass = ClassEvent(
+    start = "2026-11-25T11:00:00+08:00",
+    end = "2026-11-25T12:00:00+08:00",
+    room = "TEST-ROOM",
+    module = "TEST101",
+    lecturer = "Synthetic lecturer",
+)
+
+private val followingWeekClass = ClassEvent(
+    start = "2026-11-30T09:00:00+08:00",
+    end = "2026-11-30T10:00:00+08:00",
+    room = "TEST-ROOM-NEXT",
+    module = "TEST102",
+    lecturer = "Synthetic lecturer",
+)
+
+private val nextExam = ExamEvent(
+    startsAt = "2026-11-27T09:00:00+08:00",
+    dateOnly = false,
+    timeLabel = "09:00 - 11:00",
+    module = "TEST201",
+    subject = "Synthetic subject",
+    venue = "TEST-VENUE",
+)
+
+private val cachedTimetable = TimetableSnapshot(
+    classes = listOf(
+        TimetableClass(
+            date = "Wed, 25-Nov-2026",
+            time = "11:00 - 12:00",
+            room = "TEST-ROOM",
+            loc = "TEST-CAMPUS",
+            module = "TEST101",
+            lecturer = "Synthetic lecturer",
+            weekday = "WED",
+        ),
+    ),
+    refreshedAt = "2026-11-25T09:00:00+08:00",
+    fromCache = true,
+    stale = false,
+)
+
+private val cachedExams = ExamSnapshot(
+    exams = listOf(
+        Exam(
+            endDate = null,
+            since = "2026-11-27T09:00:00+08:00",
+            until = "2026-11-27T11:00:00+08:00",
+            module = "TEST201",
+            subject = "Synthetic subject",
+            venue = "TEST-VENUE",
+            resultDate = null,
+        ),
+    ),
+    refreshedAt = "2026-11-25T08:00:00+08:00",
+    fromCache = true,
+    stale = false,
+)
+
+private val cachedDaily = DailySnapshot(
+    nextClass = todayClass,
+    todayClasses = listOf(todayClass),
+    nextExam = nextExam,
+    unknownExams = 2u,
+    timetableAgeSeconds = 3_600L,
+    examAgeSeconds = 7_200L,
+)
+
+private val emptyDaily = DailySnapshot(
+    nextClass = null,
+    todayClasses = emptyList(),
+    nextExam = null,
+    unknownExams = 0u,
+    timetableAgeSeconds = 3_600L,
+    examAgeSeconds = 7_200L,
+)
+
+private class FakeTodayRepository(
+    private val refreshGate: CompletableDeferred<Unit>? = null,
+    var failRefreshes: Boolean = false,
+    private val cachedCurrent: TimetableSnapshot? = cachedTimetable,
+    private val cachedExamSnapshot: ExamSnapshot? = cachedExams,
+    private val currentDaily: DailySnapshot = cachedDaily,
+    private val adjacentDaily: DailySnapshot = cachedDaily.copy(
+        nextClass = followingWeekClass,
+        todayClasses = emptyList(),
+        timetableAgeSeconds = null,
+        examAgeSeconds = null,
+    ),
+    private val selectedNextClass: ClassEvent? = followingWeekClass,
+) : ApuRepository {
+    val callContexts = mutableListOf<Pair<String, CoroutineContext?>>()
+    val weeksRequested = mutableListOf<String>()
+    val dailyNowStrings = mutableListOf<String>()
+    var refreshCalls = 0
+        private set
+    var nextClassNow: String? = null
+        private set
+
+    override suspend fun loadConfig(): EngineConfig {
+        record("loadConfig")
+        return config
+    }
+
+    override suspend fun saveConfig(config: EngineConfig) = Unit
+
+    override suspend fun syncProfile(tp: String): Profile = error("not used")
+
+    override suspend fun cachedTimetable(intake: String, group: String, week: String): TimetableSnapshot? {
+        record("cachedTimetable")
+        weeksRequested += week
+        return cachedCurrent.takeIf { week == "2026-11-23" }
+    }
+
+    override suspend fun refreshTimetable(intake: String, group: String, week: String): TimetableSnapshot {
+        record("refreshTimetable")
+        refreshCalls += 1
+        if (failRefreshes) error("synthetic offline timetable refresh")
+        refreshGate?.await()
+        return cachedTimetable.copy(refreshedAt = "2026-11-25T10:00:00+08:00", fromCache = false)
+    }
+
+    override suspend fun cachedExams(intake: String): ExamSnapshot? {
+        record("cachedExams")
+        return cachedExamSnapshot
+    }
+
+    override suspend fun refreshExams(intake: String): ExamSnapshot {
+        record("refreshExams")
+        if (failRefreshes) error("synthetic offline exam refresh")
+        return cachedExams.copy(refreshedAt = "2026-11-25T10:00:00+08:00", fromCache = false)
+    }
+
+    override suspend fun dailySnapshot(
+        classes: List<TimetableClass>,
+        exams: List<Exam>,
+        week: String,
+        now: String,
+        freshness: Freshness,
+    ): DailySnapshot {
+        record("dailySnapshot")
+        dailyNowStrings += now
+        return if (week == "2026-11-30") {
+            adjacentDaily
+        } else {
+            currentDaily
+        }
+    }
+
+    override suspend fun nextClass(now: String): ClassEvent? {
+        record("nextClass")
+        nextClassNow = now
+        return selectedNextClass
+    }
+
+    override fun close() = Unit
+
+    private suspend fun record(name: String) {
+        callContexts += name to currentCoroutineContext()[ContinuationInterceptor]
+    }
+}

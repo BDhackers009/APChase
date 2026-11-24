@@ -1,7 +1,14 @@
 package com.bdhackers.aputui.data
 
+import com.bdhackers.aputui.engine.ClassEvent
+import com.bdhackers.aputui.engine.DailySnapshot
 import com.bdhackers.aputui.engine.EngineConfig
+import com.bdhackers.aputui.engine.Exam
+import com.bdhackers.aputui.engine.ExamSnapshot
+import com.bdhackers.aputui.engine.Freshness
 import com.bdhackers.aputui.engine.Profile
+import com.bdhackers.aputui.engine.TimetableClass
+import com.bdhackers.aputui.engine.TimetableSnapshot
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -192,6 +199,51 @@ class RustApuRepositoryTest {
         }
     }
 
+    @Test
+    fun snapshotAndSelectionCallsDelegateToTheSerializedEngine() = runTest {
+        val dispatcher = newEngineDispatcher()
+        try {
+            val engine = FakeEngineOperations()
+            val repository = RustApuRepository({ engine }, dispatcher)
+            val now = "2026-11-25T10:00:00+08:00"
+
+            val cachedTimetable = repository.cachedTimetable("INTAKE-TEST", "GROUP-TEST", "2026-11-23")
+            val refreshedTimetable = repository.refreshTimetable("INTAKE-TEST", "GROUP-TEST", "2026-11-30")
+            val cachedExams = repository.cachedExams("INTAKE-TEST")
+            val refreshedExams = repository.refreshExams("INTAKE-TEST")
+            val daily = repository.dailySnapshot(
+                classes = refreshedTimetable.classes,
+                exams = refreshedExams.exams,
+                week = "2026-11-30",
+                now = now,
+                freshness = Freshness(refreshedTimetable.refreshedAt, refreshedExams.refreshedAt),
+            )
+            val nextClass = repository.nextClass(now)
+
+            assertEquals(emptyTimetableSnapshot(), cachedTimetable)
+            assertEquals(emptyTimetableSnapshot().copy(fromCache = false, stale = false), refreshedTimetable)
+            assertEquals(emptyExamSnapshot(), cachedExams)
+            assertEquals(emptyExamSnapshot().copy(fromCache = false, stale = false), refreshedExams)
+            assertEquals(emptyDailySnapshot(), daily)
+            assertEquals(null, nextClass)
+            assertEquals(
+                listOf(
+                    "cachedTimetable",
+                    "refreshTimetable",
+                    "cachedExams",
+                    "refreshExams",
+                    "dailySnapshot",
+                    "nextClass",
+                ),
+                engine.events.map { it.name },
+            )
+            assertTrue(engine.events.toString(), engine.events.all { it.threadName.startsWith("engine-test") })
+            repository.close()
+        } finally {
+            dispatcher.close()
+        }
+    }
+
     private suspend fun assertRepositoryRejectsNewCalls(repository: RustApuRepository) {
         try {
             repository.loadConfig()
@@ -233,6 +285,42 @@ internal class FakeEngineOperations(
         return profile
     }
 
+    override fun cachedTimetable(intake: String, group: String, week: String): TimetableSnapshot? {
+        record("cachedTimetable")
+        return emptyTimetableSnapshot()
+    }
+
+    override fun refreshTimetable(intake: String, group: String, week: String): TimetableSnapshot {
+        record("refreshTimetable")
+        return emptyTimetableSnapshot().copy(fromCache = false, stale = false)
+    }
+
+    override fun cachedExams(intake: String): ExamSnapshot? {
+        record("cachedExams")
+        return emptyExamSnapshot()
+    }
+
+    override fun refreshExams(intake: String): ExamSnapshot {
+        record("refreshExams")
+        return emptyExamSnapshot().copy(fromCache = false, stale = false)
+    }
+
+    override fun dailySnapshot(
+        classes: List<TimetableClass>,
+        exams: List<Exam>,
+        week: String,
+        now: String,
+        freshness: Freshness,
+    ): DailySnapshot {
+        record("dailySnapshot")
+        return emptyDailySnapshot()
+    }
+
+    override fun nextClass(now: String): ClassEvent? {
+        record("nextClass")
+        return null
+    }
+
     override fun shutdown() {
         record("shutdown")
         shutdownCalled.countDown()
@@ -256,6 +344,29 @@ private fun emptyConfig() = EngineConfig(
     intake = "",
     group = "",
     availableIntakes = emptyList(),
+)
+
+private fun emptyTimetableSnapshot() = TimetableSnapshot(
+    classes = emptyList<TimetableClass>(),
+    refreshedAt = "2026-11-25T10:00:00+08:00",
+    fromCache = true,
+    stale = false,
+)
+
+private fun emptyExamSnapshot() = ExamSnapshot(
+    exams = emptyList<Exam>(),
+    refreshedAt = "2026-11-25T10:00:00+08:00",
+    fromCache = true,
+    stale = false,
+)
+
+private fun emptyDailySnapshot() = DailySnapshot(
+    nextClass = null,
+    todayClasses = emptyList(),
+    nextExam = null,
+    unknownExams = 0u,
+    timetableAgeSeconds = 0L,
+    examAgeSeconds = 0L,
 )
 
 private fun syntheticProfile() = Profile(

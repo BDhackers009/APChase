@@ -2,8 +2,15 @@ package com.bdhackers.aputui.data
 
 import android.content.Context
 import com.bdhackers.aputui.engine.ApuEngine
+import com.bdhackers.aputui.engine.ClassEvent
+import com.bdhackers.aputui.engine.DailySnapshot
 import com.bdhackers.aputui.engine.EngineConfig
+import com.bdhackers.aputui.engine.Exam
+import com.bdhackers.aputui.engine.ExamSnapshot
+import com.bdhackers.aputui.engine.Freshness
 import com.bdhackers.aputui.engine.Profile
+import com.bdhackers.aputui.engine.TimetableClass
+import com.bdhackers.aputui.engine.TimetableSnapshot
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineDispatcher
@@ -17,6 +24,18 @@ internal interface EngineOperations {
     fun loadConfig(): EngineConfig
     fun saveConfig(config: EngineConfig)
     fun syncProfile(tp: String): Profile
+    fun cachedTimetable(intake: String, group: String, week: String): TimetableSnapshot?
+    fun refreshTimetable(intake: String, group: String, week: String): TimetableSnapshot
+    fun cachedExams(intake: String): ExamSnapshot?
+    fun refreshExams(intake: String): ExamSnapshot
+    fun dailySnapshot(
+        classes: List<TimetableClass>,
+        exams: List<Exam>,
+        week: String,
+        now: String,
+        freshness: Freshness,
+    ): DailySnapshot
+    fun nextClass(now: String): ClassEvent?
     fun shutdown()
     fun close()
 }
@@ -25,6 +44,20 @@ private class ApuEngineOperations(private val engine: ApuEngine) : EngineOperati
     override fun loadConfig(): EngineConfig = engine.loadConfig()
     override fun saveConfig(config: EngineConfig) = engine.saveConfig(config)
     override fun syncProfile(tp: String): Profile = engine.syncProfile(tp)
+    override fun cachedTimetable(intake: String, group: String, week: String): TimetableSnapshot? =
+        engine.cachedTimetable(intake, group, week)
+    override fun refreshTimetable(intake: String, group: String, week: String): TimetableSnapshot =
+        engine.refreshTimetable(intake, group, week)
+    override fun cachedExams(intake: String): ExamSnapshot? = engine.cachedExams(intake)
+    override fun refreshExams(intake: String): ExamSnapshot = engine.refreshExams(intake)
+    override fun dailySnapshot(
+        classes: List<TimetableClass>,
+        exams: List<Exam>,
+        week: String,
+        now: String,
+        freshness: Freshness,
+    ): DailySnapshot = engine.dailySnapshot(classes, exams, week, now, freshness)
+    override fun nextClass(now: String): ClassEvent? = engine.nextClass(now)
     override fun shutdown() = engine.shutdown()
     override fun close() = engine.close()
 }
@@ -49,6 +82,26 @@ class RustApuRepository internal constructor(
     }
 
     override suspend fun syncProfile(tp: String): Profile = engineCall { it.syncProfile(tp) }
+
+    override suspend fun cachedTimetable(intake: String, group: String, week: String): TimetableSnapshot? =
+        engineCall { it.cachedTimetable(intake, group, week) }
+
+    override suspend fun refreshTimetable(intake: String, group: String, week: String): TimetableSnapshot =
+        engineCall { it.refreshTimetable(intake, group, week) }
+
+    override suspend fun cachedExams(intake: String): ExamSnapshot? = engineCall { it.cachedExams(intake) }
+
+    override suspend fun refreshExams(intake: String): ExamSnapshot = engineCall { it.refreshExams(intake) }
+
+    override suspend fun dailySnapshot(
+        classes: List<TimetableClass>,
+        exams: List<Exam>,
+        week: String,
+        now: String,
+        freshness: Freshness,
+    ): DailySnapshot = engineCall { it.dailySnapshot(classes, exams, week, now, freshness) }
+
+    override suspend fun nextClass(now: String): ClassEvent? = engineCall { it.nextClass(now) }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return

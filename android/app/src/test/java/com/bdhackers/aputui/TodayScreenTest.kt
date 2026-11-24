@@ -1,0 +1,173 @@
+package com.bdhackers.aputui
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import com.bdhackers.aputui.engine.ClassEvent
+import com.bdhackers.aputui.engine.ExamEvent
+import com.bdhackers.aputui.today.TodayFreshness
+import com.bdhackers.aputui.today.TodayScreen
+import com.bdhackers.aputui.today.TodayUiState
+import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
+import java.time.OffsetDateTime
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi")
+class TodayScreenTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val now = OffsetDateTime.parse("2026-11-25T10:00:00+08:00")
+
+    @Test
+    fun nextClassShowsCountdownRoomAndTodaysRemainingClasses() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = populatedState, onRefresh = {}, now = now)
+            }
+        }
+
+        composeRule.onNodeWithText("Next class").assertIsDisplayed()
+        composeRule.onAllNodesWithText("TEST101").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText("Starts in 1 hr").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Room TEST-ROOM").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText("Today's classes").assertIsDisplayed()
+        composeRule.onAllNodesWithText("11:00 - 12:00").onFirst().assertIsDisplayed()
+    }
+
+    @Test
+    fun nextExamShowsDateTimeVenueAndUnknownExamCount() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = populatedState, onRefresh = {}, now = now)
+            }
+        }
+
+        composeRule.onNodeWithText("Next exam").assertIsDisplayed()
+        composeRule.onNodeWithText("TEST201").assertIsDisplayed()
+        composeRule.onNodeWithText("Synthetic subject").assertIsDisplayed()
+        composeRule.onNodeWithText("27 Nov, 09:00 - 11:00").assertIsDisplayed()
+        composeRule.onNodeWithText("Venue TEST-VENUE").assertIsDisplayed()
+        composeRule.onNodeWithText("2 exams have unknown dates.").assertIsDisplayed()
+    }
+
+    @Test
+    fun staleOfflineStateShowsBannerErrorAndWorkingRefreshButton() {
+        var refreshCalls = 0
+        val state = populatedState.copy(
+            offline = true,
+            stale = true,
+            error = "Couldn't refresh. Showing saved data.",
+        )
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = state, onRefresh = { refreshCalls += 1 }, now = now)
+            }
+        }
+
+        composeRule.onNodeWithText("Offline. Showing saved data.").assertIsDisplayed()
+        composeRule.onNodeWithText("Couldn't refresh. Showing saved data.").assertIsDisplayed()
+        composeRule.onNodeWithText("Refresh").performClick()
+        assertEquals(1, refreshCalls)
+    }
+
+    @Test
+    fun noClassesOrExamsShowsExplicitEmptyMessages() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = emptyState, onRefresh = {}, now = now)
+            }
+        }
+
+        composeRule.onNodeWithText("No classes left today.").assertIsDisplayed()
+        composeRule.onNodeWithText("No upcoming exam dates.").assertIsDisplayed()
+        composeRule.onNodeWithText("Refresh").assertIsDisplayed()
+    }
+
+    @Test
+    fun loadingStateNamesWhatIsLoadingAndDisablesRefresh() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = TodayUiState(), onRefresh = {}, now = now)
+            }
+        }
+
+        composeRule.onNodeWithText("Loading today's schedule...").assertIsDisplayed()
+        composeRule.onNodeWithText("Refresh").assertIsNotEnabled()
+    }
+
+    @Test
+    fun increasedFontScaleKeepsClassDetailsAndRefreshTargetVisible() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    TodayScreen(state = populatedState, onRefresh = {}, now = now)
+                }
+            }
+        }
+
+        composeRule.onAllNodesWithText("TEST101").onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Room TEST-ROOM").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText("Refresh").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+    }
+}
+
+private val nextClass = ClassEvent(
+    start = "2026-11-25T11:00:00+08:00",
+    end = "2026-11-25T12:00:00+08:00",
+    room = "TEST-ROOM",
+    module = "TEST101",
+    lecturer = "Synthetic lecturer",
+)
+
+private val nextExam = ExamEvent(
+    startsAt = "2026-11-27T09:00:00+08:00",
+    dateOnly = false,
+    timeLabel = "09:00 - 11:00",
+    module = "TEST201",
+    subject = "Synthetic subject",
+    venue = "TEST-VENUE",
+)
+
+private val populatedState = TodayUiState(
+    nextClass = nextClass,
+    todayClasses = listOf(nextClass),
+    nextExam = nextExam,
+    unknownExamCount = 2u,
+    timetableFreshness = TodayFreshness(
+        refreshedAt = "2026-11-25T09:00:00+08:00",
+        ageSeconds = 3_600L,
+        stale = false,
+    ),
+    examFreshness = TodayFreshness(
+        refreshedAt = "2026-11-25T08:00:00+08:00",
+        ageSeconds = 7_200L,
+        stale = false,
+    ),
+    stale = false,
+    loading = false,
+)
+
+private val emptyState = TodayUiState(
+    timetableFreshness = TodayFreshness(stale = false),
+    examFreshness = TodayFreshness(stale = false),
+    stale = false,
+    loading = false,
+)

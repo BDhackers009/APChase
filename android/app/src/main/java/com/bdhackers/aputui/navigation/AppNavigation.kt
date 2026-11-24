@@ -49,6 +49,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.bdhackers.aputui.profile.ProfileUiState
 import com.bdhackers.aputui.profile.ProfileViewModel
+import com.bdhackers.aputui.today.TodayScreen
+import com.bdhackers.aputui.today.TodayViewModel
 
 private object Route {
     const val Today = "today"
@@ -75,7 +77,7 @@ private val primaryDestinations = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppNavigation(profileViewModel: ProfileViewModel) {
+fun AppNavigation(profileViewModel: ProfileViewModel, todayViewModel: TodayViewModel) {
     val state by profileViewModel.state.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val currentEntry by navController.currentBackStackEntryAsState()
@@ -89,6 +91,10 @@ fun AppNavigation(profileViewModel: ProfileViewModel) {
                 launchSingleTop = true
             }
         }
+    }
+
+    LaunchedEffect(state.hasProfile) {
+        if (state.hasProfile) todayViewModel.refresh()
     }
 
     Scaffold(
@@ -121,7 +127,11 @@ fun AppNavigation(profileViewModel: ProfileViewModel) {
                 )
             }
             composable(Route.Today) {
-                ComingSoonScreen("Today", "Your next class and exams will appear here.")
+                val todayState by todayViewModel.state.collectAsStateWithLifecycle()
+                TodayScreen(
+                    state = todayState,
+                    onRefresh = todayViewModel::refresh,
+                )
             }
             composable(Route.Timetable) {
                 ComingSoonScreen("Timetable", "Your weekly classes will appear here.")
