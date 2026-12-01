@@ -3,31 +3,37 @@ package com.bdhackers.aputui.today
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.ExamEvent
+import com.bdhackers.aputui.ui.theme.BoardBody
+import com.bdhackers.aputui.ui.theme.BoardDisplay
+import com.bdhackers.aputui.ui.theme.BoardEmpty
+import com.bdhackers.aputui.ui.theme.BoardHeader
+import com.bdhackers.aputui.ui.theme.BoardLabel
+import com.bdhackers.aputui.ui.theme.BoardMono
+import com.bdhackers.aputui.ui.theme.BoardNotice
+import com.bdhackers.aputui.ui.theme.BoardPill
+import com.bdhackers.aputui.ui.theme.BoardProgress
+import com.bdhackers.aputui.ui.theme.BoardRow
+import com.bdhackers.aputui.ui.theme.BoardRule
+import com.bdhackers.aputui.ui.theme.BoardScreen
+import com.bdhackers.aputui.ui.theme.BoardSection
+import com.bdhackers.aputui.ui.theme.BoardTone
+import com.bdhackers.aputui.ui.theme.BoardValue
+import com.bdhackers.aputui.ui.theme.boardPalette
 import java.time.Duration
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -35,7 +41,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val ApuZone = ZoneOffset.ofHours(8)
-private val HeaderDateFormat = DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH)
+private val HeaderDateFormat = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
 private val ShortDateFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private val ClassDateFormat = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
 private val TimeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
@@ -46,83 +52,54 @@ fun TodayScreen(
     onRefresh: () -> Unit,
     now: OffsetDateTime = OffsetDateTime.now(ApuZone),
 ) {
-    Column(
+    BoardScreen(
         modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Today",
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Text(
-                    text = now.format(HeaderDateFormat),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            OutlinedButton(
-                onClick = onRefresh,
-                enabled = !state.loading,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text("Refresh")
-            }
-        }
+        BoardHeader(
+            title = "Today",
+            note = now.format(HeaderDateFormat),
+            actionLabel = "Refresh",
+            onAction = onRefresh,
+            actionEnabled = !state.loading,
+        )
 
         if (state.loading) {
-            LinearProgressIndicator(
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = "Refreshing today's schedule" },
-            )
+            BoardProgress(description = "Refreshing today's schedule")
         }
 
         if (state.stale) {
-            TodayNotice(
+            BoardNotice(
                 message = if (state.offline) {
                     "Offline. Showing saved data."
                 } else {
                     "Showing saved data. Refresh to update."
                 },
                 detail = state.error,
-                isError = state.offline || state.error != null,
+                tone = if (state.offline || state.error != null) BoardTone.Alert else BoardTone.Caution,
             )
         } else if (state.error != null) {
-            TodayNotice(message = state.error, isError = true)
+            BoardNotice(message = state.error, tone = BoardTone.Alert)
         }
 
         when {
             state.loading && state.nextClass == null && state.todayClasses.isEmpty() -> {
-                TodayMessage("Loading today's schedule...")
+                BoardEmpty("Loading today's schedule...")
             }
             else -> {
                 state.nextClass?.let { nextClass ->
-                    NextClassCard(
+                    NextClassBlock(
                         nextClass = nextClass,
                         now = now,
                         freshness = state.timetableFreshness,
                     )
                 }
-                TodayClassesCard(
+                TodayClassesBlock(
                     classes = state.todayClasses,
                     freshness = state.timetableFreshness,
                 )
-                ExamCard(
+                ExamBlock(
                     exam = state.nextExam,
                     unknownExamCount = state.unknownExamCount,
                     freshness = state.examFreshness,
@@ -133,169 +110,130 @@ fun TodayScreen(
 }
 
 @Composable
-private fun NextClassCard(
+private fun NextClassBlock(
     nextClass: ClassEvent,
     now: OffsetDateTime,
     freshness: TodayFreshness,
 ) {
+    val palette = boardPalette()
     val start = parseTimestamp(nextClass.start)
     val end = parseTimestamp(nextClass.end)
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ),
+    BoardSection(index = "01", title = "Next class", trailing = freshness.ageSeconds.freshnessLabel())
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = "Next class",
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(nextClass.module, style = MaterialTheme.typography.headlineSmall)
-            Text(classCountdown(now, start), style = MaterialTheme.typography.titleMedium)
-            Text(classSchedule(start, end), style = MaterialTheme.typography.bodyLarge)
-            Text("Room ${nextClass.room}", style = MaterialTheme.typography.bodyLarge)
-            if (nextClass.lecturer.isNotBlank()) {
-                Text(nextClass.lecturer, style = MaterialTheme.typography.bodyMedium)
-            }
-            Text(
-                text = freshness.ageSeconds.freshnessLabel(),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
+        Text(
+            text = start?.format(TimeFormat) ?: "--:--",
+            style = BoardDisplay,
+            color = palette.ink,
+            modifier = Modifier.semantics {
+                contentDescription = "Class starts at " + (start?.format(TimeFormat) ?: "unknown time")
+            },
+        )
+        BoardPill(text = classCountdown(now, start), tone = BoardTone.Signal)
     }
+
+    Text(text = nextClass.module, style = BoardValue, color = palette.ink)
+    BoardRow(leading = "Room", value = nextClass.room, mono = true)
+    if (nextClass.lecturer.isNotBlank()) {
+        BoardRow(leading = "Lecturer", value = nextClass.lecturer)
+    }
+    BoardRow(leading = "Time", value = classSchedule(start, end), mono = true)
 }
 
 @Composable
-private fun TodayClassesCard(
+private fun TodayClassesBlock(
     classes: List<ClassEvent>,
     freshness: TodayFreshness,
 ) {
-    OutlinedCard {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "Today's classes",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() },
-            )
-            if (classes.isEmpty()) {
-                Text("No classes left today.", style = MaterialTheme.typography.bodyLarge)
-            } else {
-                classes.forEach { classEvent ->
-                    ClassRow(classEvent)
+    BoardSection(
+        index = "02",
+        title = "Today's classes",
+        trailing = freshness.ageSeconds.freshnessLabel(),
+    )
+    if (classes.isEmpty()) {
+        BoardEmpty("No classes left today.")
+    } else {
+        classes.forEach { classEvent ->
+            val start = parseTimestamp(classEvent.start)
+            val end = parseTimestamp(classEvent.end)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = classSchedule(start, end),
+                    style = BoardMono,
+                    color = boardPalette().signal,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = classEvent.module, style = BoardValue, color = boardPalette().ink)
+                    Text(
+                        text = "Room " + classEvent.room,
+                        style = BoardBody,
+                        color = boardPalette().muted,
+                    )
+                    if (classEvent.lecturer.isNotBlank()) {
+                        Text(
+                            text = classEvent.lecturer,
+                            style = BoardLabel,
+                            color = boardPalette().muted,
+                        )
+                    }
                 }
             }
-            Text(
-                text = freshness.ageSeconds.freshnessLabel(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            BoardRule()
         }
     }
 }
 
 @Composable
-private fun ClassRow(classEvent: ClassEvent) {
-    val start = parseTimestamp(classEvent.start)
-    val end = parseTimestamp(classEvent.end)
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(classSchedule(start, end), style = MaterialTheme.typography.labelLarge)
-        Text(classEvent.module, style = MaterialTheme.typography.titleSmall)
-        Text("Room ${classEvent.room}", style = MaterialTheme.typography.bodyMedium)
-        if (classEvent.lecturer.isNotBlank()) {
-            Text(
-                text = classEvent.lecturer,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ExamCard(
+private fun ExamBlock(
     exam: ExamEvent?,
     unknownExamCount: UInt,
     freshness: TodayFreshness,
 ) {
-    OutlinedCard {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "Next exam",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() },
-            )
-            if (exam == null) {
-                Text("No upcoming exam dates.", style = MaterialTheme.typography.bodyLarge)
-            } else {
-                Text(exam.subject, style = MaterialTheme.typography.titleSmall)
-                Text(exam.module, style = MaterialTheme.typography.bodyMedium)
-                Text(examSchedule(exam), style = MaterialTheme.typography.bodyLarge)
-                Text("Venue ${exam.venue}", style = MaterialTheme.typography.bodyMedium)
-            }
-            if (unknownExamCount > 0u) {
-                val count = unknownExamCount.toLong()
-                val noun = if (count == 1L) "exam has" else "exams have"
-                Text("$count $noun unknown dates.", style = MaterialTheme.typography.bodyMedium)
-            }
-            Text(
-                text = freshness.ageSeconds.freshnessLabel(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun TodayNotice(
-    message: String,
-    detail: String? = null,
-    isError: Boolean,
-) {
-    val colors = if (isError) {
-        CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        )
+    BoardSection(
+        index = "03",
+        title = "Next exam",
+        trailing = freshness.ageSeconds.freshnessLabel(),
+    )
+    if (exam == null) {
+        BoardEmpty("No upcoming exam dates.")
     } else {
-        CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        Text(text = exam.subject, style = BoardValue, color = boardPalette().ink)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(text = exam.module, style = BoardMono, color = boardPalette().signal)
+            Text(text = examSchedule(exam), style = BoardBody, color = boardPalette().ink)
+        }
+        Text(
+            text = "Venue " + exam.venue,
+            style = BoardBody,
+            color = boardPalette().muted,
         )
     }
-    Card(colors = colors) {
-        Column(
-            modifier = Modifier
-                .padding(16.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite },
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(message, style = MaterialTheme.typography.bodyLarge)
-            if (detail != null && detail != message) {
-                Text(detail, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-    }
-}
-
-@Composable
-private fun TodayMessage(message: String) {
-    OutlinedCard {
+    if (unknownExamCount > 0u) {
+        val count = unknownExamCount.toLong()
+        val noun = if (count == 1L) "exam has" else "exams have"
         Text(
-            text = message,
-            modifier = Modifier.padding(16.dp),
-            style = MaterialTheme.typography.bodyLarge,
+            text = count.toString() + " " + noun + " unknown dates.",
+            style = BoardBody,
+            color = boardPalette().muted,
+            modifier = Modifier
+                .padding(top = 10.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
 }
@@ -305,7 +243,7 @@ private fun parseTimestamp(value: String): OffsetDateTime? =
 
 private fun classSchedule(start: OffsetDateTime?, end: OffsetDateTime?): String =
     if (start != null && end != null) {
-        "${start.format(TimeFormat)} - ${end.format(TimeFormat)}"
+        start.format(TimeFormat) + " - " + end.format(TimeFormat)
     } else {
         "Time unavailable"
     }
@@ -315,15 +253,15 @@ private fun classCountdown(now: OffsetDateTime, start: OffsetDateTime?): String 
     val minutes = Duration.between(now, start).toMinutes()
     return when {
         minutes <= 0 -> "Starting now"
-        minutes < 60 -> "Starts in $minutes min"
+        minutes < 60 -> "Starts in " + minutes.toString() + " min"
         minutes < 24 * 60 -> {
             val hours = minutes / 60
             val remainingMinutes = minutes % 60
             val hourLabel = if (hours == 1L) "hr" else "hrs"
             if (remainingMinutes == 0L) {
-                "Starts in $hours $hourLabel"
+                "Starts in " + hours.toString() + " " + hourLabel
             } else {
-                "Starts in $hours $hourLabel $remainingMinutes min"
+                "Starts in " + hours.toString() + " " + hourLabel + " " + remainingMinutes.toString() + " min"
             }
         }
         else -> start.format(ClassDateFormat)
@@ -337,7 +275,7 @@ private fun examSchedule(exam: ExamEvent): String {
     } else if (exam.dateOnly) {
         start.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH))
     } else {
-        "${start.format(ShortDateFormat)}, ${exam.timeLabel}"
+        start.format(ShortDateFormat) + ", " + exam.timeLabel
     }
 }
 
@@ -346,14 +284,14 @@ private fun Long?.freshnessLabel(): String {
     val minutes = this / 60
     return when {
         minutes < 1 -> "Updated just now"
-        minutes < 60 -> "Updated $minutes min ago"
+        minutes < 60 -> "Updated " + minutes.toString() + " min ago"
         minutes < 24 * 60 -> {
             val hours = minutes / 60
-            "Updated $hours ${if (hours == 1L) "hr" else "hrs"} ago"
+            "Updated " + hours.toString() + " " + (if (hours == 1L) "hr" else "hrs") + " ago"
         }
         else -> {
             val days = minutes / (24 * 60)
-            "Updated $days ${if (days == 1L) "day" else "days"} ago"
+            "Updated " + days.toString() + " " + (if (days == 1L) "day" else "days") + " ago"
         }
     }
 }

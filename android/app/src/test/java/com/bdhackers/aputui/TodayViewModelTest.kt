@@ -1,6 +1,7 @@
 package com.bdhackers.aputui
 
 import com.bdhackers.aputui.data.ApuRepository
+import com.bdhackers.aputui.engine.CampusSnapshot
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.DailySnapshot
 import com.bdhackers.aputui.engine.EngineConfig
@@ -11,6 +12,7 @@ import com.bdhackers.aputui.engine.ExamSnapshot
 import com.bdhackers.aputui.engine.Freshness
 import com.bdhackers.aputui.engine.NoHandle
 import com.bdhackers.aputui.engine.Profile
+import com.bdhackers.aputui.engine.RoomAvailability
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.engine.TimetableSnapshot
 import com.bdhackers.aputui.today.TodayViewModel
@@ -470,6 +472,16 @@ private class FakeTodayRepository(
         if (failRefreshes) throw SyntheticEngineException(refreshErrorCode)
         return cachedExams.copy(refreshedAt = "2026-11-25T10:00:00+08:00", fromCache = false)
     }
+
+    override suspend fun campusSchedule(forceRefresh: Boolean): CampusSnapshot = error("not used")
+
+    override suspend fun roomAvailabilities(
+        day: String,
+        nowMinute: UInt,
+        block: String,
+        duration: String,
+        query: String,
+    ): List<RoomAvailability> = error("not used")
 
     override suspend fun dailySnapshot(
         classes: List<TimetableClass>,

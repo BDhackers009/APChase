@@ -2,6 +2,7 @@ package com.bdhackers.aputui.data
 
 import android.content.Context
 import com.bdhackers.aputui.engine.ApuEngine
+import com.bdhackers.aputui.engine.CampusSnapshot
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.DailySnapshot
 import com.bdhackers.aputui.engine.EngineConfig
@@ -9,6 +10,7 @@ import com.bdhackers.aputui.engine.Exam
 import com.bdhackers.aputui.engine.ExamSnapshot
 import com.bdhackers.aputui.engine.Freshness
 import com.bdhackers.aputui.engine.Profile
+import com.bdhackers.aputui.engine.RoomAvailability
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.engine.TimetableSnapshot
 import java.io.File
@@ -28,6 +30,14 @@ internal interface EngineOperations {
     fun refreshTimetable(intake: String, group: String, week: String): TimetableSnapshot
     fun cachedExams(intake: String): ExamSnapshot?
     fun refreshExams(intake: String): ExamSnapshot
+    fun campusSchedule(forceRefresh: Boolean): CampusSnapshot
+    fun roomAvailabilities(
+        day: String,
+        nowMinute: UInt,
+        block: String,
+        duration: String,
+        query: String,
+    ): List<RoomAvailability>
     fun dailySnapshot(
         classes: List<TimetableClass>,
         exams: List<Exam>,
@@ -50,6 +60,16 @@ private class ApuEngineOperations(private val engine: ApuEngine) : EngineOperati
         engine.refreshTimetable(intake, group, week)
     override fun cachedExams(intake: String): ExamSnapshot? = engine.cachedExams(intake)
     override fun refreshExams(intake: String): ExamSnapshot = engine.refreshExams(intake)
+    override fun campusSchedule(forceRefresh: Boolean): CampusSnapshot =
+        engine.campusSchedule(forceRefresh)
+    override fun roomAvailabilities(
+        day: String,
+        nowMinute: UInt,
+        block: String,
+        duration: String,
+        query: String,
+    ): List<RoomAvailability> =
+        engine.roomAvailabilities(day, nowMinute, block, duration, query)
     override fun dailySnapshot(
         classes: List<TimetableClass>,
         exams: List<Exam>,
@@ -92,6 +112,19 @@ class RustApuRepository internal constructor(
     override suspend fun cachedExams(intake: String): ExamSnapshot? = engineCall { it.cachedExams(intake) }
 
     override suspend fun refreshExams(intake: String): ExamSnapshot = engineCall { it.refreshExams(intake) }
+
+    override suspend fun campusSchedule(forceRefresh: Boolean): CampusSnapshot =
+        engineCall { it.campusSchedule(forceRefresh) }
+
+    override suspend fun roomAvailabilities(
+        day: String,
+        nowMinute: UInt,
+        block: String,
+        duration: String,
+        query: String,
+    ): List<RoomAvailability> = engineCall {
+        it.roomAvailabilities(day, nowMinute, block, duration, query)
+    }
 
     override suspend fun dailySnapshot(
         classes: List<TimetableClass>,

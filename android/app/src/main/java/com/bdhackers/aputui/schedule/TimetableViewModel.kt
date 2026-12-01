@@ -1,0 +1,230 @@
+package com.bdhackers.aputui.schedule
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.bdhackers.aputui.data.ApuRepository
+import com.bdhackers.aputui.engine.EngineException
+import com.bdhackers.aputui.engine.TimetableClass
+import com.bdhackers.aputui.engine.TimetableSnapshot
+import java.time.Clock
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+const val ALL_DAYS = "All"
+
+private val WEEKDAY_ORDER = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+
+data class TimetableUiState(
+    val week: String = "",
+    val classes: List<TimetableClass> = emptyList(),
+    val selectedDay: String = ALL_DAYS,
+    val fromCache: Boolean = false,
+    val refreshedAt: String? = null,
+    val stale: Boolean = false,
+    val offline: Boolean = false,
+    val loading: Boolean = true,
+    val error: String? = null,
+    val hasSavedData: Boolean = false,
+) {
+    val days: List<String>
+        get() = listOf(ALL_DAYS) + WEEKDAY_ORDER.filter { day ->
+            classes.any { it.weekday.equals(day, ignoreCase = true) }
+        }
+
+    val visibleClasses: List<TimetableClass>
+        get() = if (selectedDay == ALL_DAYS) {
+            classes
+        } else {
+            classes.filter { it.weekday.equals(selectedDay, ignoreCase = true) }
+        }
+}
+
+class TimetableViewModel(
+    private val repository: ApuRepository,
+    private val clock: Clock = Clock.systemUTC(),
+    private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) : ViewModel() {
+    private val _state = MutableStateFlow(TimetableUiState())
+    val state: StateFlow<TimetableUiState> = _state.asStateFlow()
+    private var loadJob: Job? = null
+
+    init {
+        load(initialWeek(), isNavigation = false)
+    }
+
+    fun refresh() {
+        if (loadJob?.isActive == true) return
+        load(_state.value.week, isNavigation = false)
+    }
+
+    fun previousWeek() = navigateWeeks(-1)
+
+    fun nextWeek() = navigateWeeks(1)
+
+    fun selectDay(day: String) {
+        _state.update { it.copy(selectedDay = day) }
+    }
+
+    private fun navigateWeeks(weeks: Long) {
+        val week = _state.value.week
+        if (week.isEmpty()) return
+        val target = runCatching {
+            LocalDate.parse(week).plusWeeks(weeks).format(WEEK_FORMAT)
+        }.getOrNull() ?: return
+        load(target, isNavigation = true)
+    }
+
+    private fun initialWeek(): String =
+        mondayOf(clock.instant().atZone(APU_ZONE).toLocalDate()).format(WEEK_FORMAT)
+
+    private fun load(week: String, isNavigation: Boolean) {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            _state.update { it.copy(week = week, loading = true, error = null, offline = false) }
+
+            fun resolveDay(current: String, classes: List<TimetableClass>): String =
+                if (isNavigation && current != ALL_DAYS &&
+                    classes.none { it.weekday.equals(current, ignoreCase = true) }
+                ) {
+                    ALL_DAYS
+                } else {
+                    current
+                }
+
+            val cached = try {
+                withContext(workDispatcher) {
+                    val config = repository.loadConfig()
+                    if (config.intake.isBlank() || config.group.isBlank()) {
+                        null
+                    } else {
+                        CachedLoad(
+                            intake = config.intake,
+                            group = config.group,
+                            snapshot = repository.cachedTimetable(config.intake, config.group, week),
+                        )
+                    }
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        classes = emptyList(),
+                        fromCache = false,
+                        refreshedAt = null,
+                        hasSavedData = false,
+                        stale = true,
+                        offline = true,
+                        error = "Couldn't load the timetable. Check your connection and try again.",
+                    )
+                }
+                return@launch
+            }
+
+            if (cached == null) {
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        classes = emptyList(),
+                        selectedDay = if (isNavigation) ALL_DAYS else it.selectedDay,
+                        fromCache = false,
+                        refreshedAt = null,
+                        hasSavedData = false,
+                        stale = false,
+                        offline = false,
+                        error = "No saved profile. Add your TP in Profile first.",
+                    )
+                }
+                return@launch
+            }
+
+            val cachedClasses = cached.snapshot?.classes.orEmpty()
+            _state.update { state ->
+                state.copy(
+                    classes = cachedClasses,
+                    fromCache = cached.snapshot?.fromCache ?: false,
+                    refreshedAt = cached.snapshot?.refreshedAt,
+                    stale = cached.snapshot?.stale ?: false,
+                    hasSavedData = cached.snapshot != null,
+                    selectedDay = resolveDay(state.selectedDay, cachedClasses),
+                    loading = true,
+                )
+            }
+
+            val result = withContext(workDispatcher) { refreshSafely(cached, week) }
+            val displayed = result.snapshot ?: cached.snapshot
+            val displayedClasses = displayed?.classes.orEmpty()
+            _state.update { state ->
+                state.copy(
+                    classes = displayedClasses,
+                    fromCache = displayed?.fromCache ?: false,
+                    refreshedAt = displayed?.refreshedAt,
+                    stale = result.failed || (displayed?.stale ?: false),
+                    offline = result.offline,
+                    loading = false,
+                    error = result.error,
+                    hasSavedData = displayed != null,
+                    selectedDay = resolveDay(state.selectedDay, displayedClasses),
+                )
+            }
+        }
+    }
+
+    private suspend fun refreshSafely(cached: CachedLoad, week: String): RefreshResult =
+        try {
+            RefreshResult(snapshot = repository.refreshTimetable(cached.intake, cached.group, week))
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Exception) {
+            val parseFailure = failure is EngineException && failure.code() == "parse"
+            RefreshResult(
+                failed = true,
+                offline = !parseFailure,
+                error = if (cached.snapshot != null) {
+                    "Couldn't refresh. Showing saved data."
+                } else {
+                    "Couldn't load the timetable. Check your connection and try again."
+                },
+            )
+        }
+
+    companion object {
+        private val APU_ZONE = ZoneOffset.ofHours(8)
+        private val WEEK_FORMAT = DateTimeFormatter.ISO_LOCAL_DATE
+
+        fun factory(repository: ApuRepository): ViewModelProvider.Factory = viewModelFactory {
+            initializer { TimetableViewModel(repository) }
+        }
+
+        private fun mondayOf(date: LocalDate): LocalDate =
+            date.minusDays((date.dayOfWeek.value - 1).toLong())
+    }
+}
+
+private data class CachedLoad(
+    val intake: String,
+    val group: String,
+    val snapshot: TimetableSnapshot?,
+)
+
+private data class RefreshResult(
+    val snapshot: TimetableSnapshot? = null,
+    val failed: Boolean = false,
+    val offline: Boolean = false,
+    val error: String? = null,
+)

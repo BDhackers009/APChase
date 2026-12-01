@@ -353,23 +353,23 @@ git commit -m "feat: add Android Today screen and offline state"
 - Consumes: `ApuRepository.cached_timetable`, `refresh_timetable`, `cached_exams`, and `refresh_exams`.
 - Produces: `TimetableUiState` and `ExamsUiState` with loading/error/stale/data states.
 
-- [ ] **Step 1: Write failing ViewModel tests**
+- [x] **Step 1: Write failing ViewModel tests**
 
 Cover week navigation, day filter, cache reuse, refresh failure, unknown exam dates, and upcoming/past separation.
 
-- [ ] **Step 2: Implement both ViewModels**
+- [x] **Step 2: Implement both ViewModels**
 
 Keep selection and filters in ViewModel state. Repository calls remain on the bounded engine dispatcher, with CPU-heavy work on `Dispatchers.Default`.
 
-- [ ] **Step 3: Write failing Compose tests**
+- [x] **Step 3: Write failing Compose tests**
 
 Assert phone-sized cards, detail text, day filter, upcoming/past labels, and unknown-date messaging.
 
-- [ ] **Step 4: Implement both screens**
+- [x] **Step 4: Implement both screens**
 
 Use full-width cards and detail sections. Do not reproduce seven-column terminal tables.
 
-- [ ] **Step 5: Verify on device and commit**
+- [x] **Step 5: Verify on device and commit**
 
 Run tests and inspect both screens at narrow width and increased font scale.
 
@@ -390,23 +390,23 @@ git commit -m "feat: add Android timetable and exams"
 - Consumes: `ApuRepository.campus_schedule`, `room_availabilities`, `load_config`, `save_config`, `sync_profile`, and `lookup`.
 - Produces: room list/detail state and profile/intake state.
 
-- [ ] **Step 1: Write failing ViewModel tests**
+- [x] **Step 1: Write failing ViewModel tests**
 
 Cover filters, Unknown occupancy, selected-room detail, intake switching, quick lookup isolation, and return-to-profile.
 
-- [ ] **Step 2: Implement ViewModels**
+- [x] **Step 2: Implement ViewModels**
 
 Keep the active lookup identity separate from saved config. Show a warning when historical intake group behavior is unverified.
 
-- [ ] **Step 3: Write failing Compose tests**
+- [x] **Step 3: Write failing Compose tests**
 
 Assert filter controls, free/occupied/unknown labels, room timeline, intake list, and return action.
 
-- [ ] **Step 4: Implement both screens**
+- [x] **Step 4: Implement both screens**
 
 Use full-width lists, detail views, and 48dp controls. Unknown occupancy must never read as free.
 
-- [ ] **Step 5: Verify on device and commit**
+- [x] **Step 5: Verify on device and commit**
 
 Run tests and exercise every filter and profile transition on the SM-A346E.
 

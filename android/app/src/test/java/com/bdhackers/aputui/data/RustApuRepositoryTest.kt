@@ -1,5 +1,6 @@
 package com.bdhackers.aputui.data
 
+import com.bdhackers.aputui.engine.CampusSnapshot
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.DailySnapshot
 import com.bdhackers.aputui.engine.EngineConfig
@@ -7,6 +8,7 @@ import com.bdhackers.aputui.engine.Exam
 import com.bdhackers.aputui.engine.ExamSnapshot
 import com.bdhackers.aputui.engine.Freshness
 import com.bdhackers.aputui.engine.Profile
+import com.bdhackers.aputui.engine.RoomAvailability
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.engine.TimetableSnapshot
 import java.io.File
@@ -304,6 +306,16 @@ internal class FakeEngineOperations(
         record("refreshExams")
         return emptyExamSnapshot().copy(fromCache = false, stale = false)
     }
+
+    override fun campusSchedule(forceRefresh: Boolean): CampusSnapshot = error("not used")
+
+    override fun roomAvailabilities(
+        day: String,
+        nowMinute: UInt,
+        block: String,
+        duration: String,
+        query: String,
+    ): List<RoomAvailability> = error("not used")
 
     override fun dailySnapshot(
         classes: List<TimetableClass>,

@@ -1,40 +1,32 @@
 package com.bdhackers.aputui.navigation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Assignment
-import androidx.compose.material.icons.outlined.DateRange
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -47,10 +39,28 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.bdhackers.aputui.exams.ExamsScreen
+import com.bdhackers.aputui.exams.ExamsViewModel
+import com.bdhackers.aputui.profile.ProfileQuickLookupViewModel
+import com.bdhackers.aputui.profile.ProfileScreen
 import com.bdhackers.aputui.profile.ProfileUiState
 import com.bdhackers.aputui.profile.ProfileViewModel
+import com.bdhackers.aputui.rooms.RoomsScreen
+import com.bdhackers.aputui.rooms.RoomsViewModel
+import com.bdhackers.aputui.schedule.TimetableScreen
+import com.bdhackers.aputui.schedule.TimetableViewModel
 import com.bdhackers.aputui.today.TodayScreen
 import com.bdhackers.aputui.today.TodayViewModel
+import com.bdhackers.aputui.ui.theme.BoardBody
+import com.bdhackers.aputui.ui.theme.BoardButton
+import com.bdhackers.aputui.ui.theme.BoardLabel
+import com.bdhackers.aputui.ui.theme.BoardMono
+import com.bdhackers.aputui.ui.theme.BoardNotice
+import com.bdhackers.aputui.ui.theme.BoardScreen
+import com.bdhackers.aputui.ui.theme.BoardTitle
+import com.bdhackers.aputui.ui.theme.BoardTone
+import com.bdhackers.aputui.ui.theme.BoardValue
+import com.bdhackers.aputui.ui.theme.boardPalette
 
 private object Route {
     const val Today = "today"
@@ -61,23 +71,25 @@ private object Route {
     const val Onboarding = "onboarding"
 }
 
-private data class PrimaryDestination(
-    val route: String,
-    val label: String,
-    val icon: ImageVector,
-)
+private data class PrimaryDestination(val route: String, val label: String)
 
 private val primaryDestinations = listOf(
-    PrimaryDestination(Route.Today, "Today", Icons.Outlined.Home),
-    PrimaryDestination(Route.Timetable, "Timetable", Icons.Outlined.DateRange),
-    PrimaryDestination(Route.Exams, "Exams", Icons.AutoMirrored.Outlined.Assignment),
-    PrimaryDestination(Route.Rooms, "Rooms", Icons.Outlined.LocationOn),
-    PrimaryDestination(Route.Profile, "Profile", Icons.Outlined.Person),
+    PrimaryDestination(Route.Today, "Today"),
+    PrimaryDestination(Route.Timetable, "Timetable"),
+    PrimaryDestination(Route.Exams, "Exams"),
+    PrimaryDestination(Route.Rooms, "Rooms"),
+    PrimaryDestination(Route.Profile, "Profile"),
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppNavigation(profileViewModel: ProfileViewModel, todayViewModel: TodayViewModel) {
+fun AppNavigation(
+    profileViewModel: ProfileViewModel,
+    todayViewModel: TodayViewModel,
+    timetableViewModel: TimetableViewModel,
+    examsViewModel: ExamsViewModel,
+    roomsViewModel: RoomsViewModel,
+    quickLookupViewModel: ProfileQuickLookupViewModel,
+) {
     val state by profileViewModel.state.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val currentEntry by navController.currentBackStackEntryAsState()
@@ -99,17 +111,9 @@ fun AppNavigation(profileViewModel: ProfileViewModel, todayViewModel: TodayViewM
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        topBar = {
-            if (showNavigation) {
-                TopAppBar(title = { Text("APU Companion") })
-            }
-        },
         bottomBar = {
             if (showNavigation) {
-                PrimaryNavigation(
-                    currentRoute = currentRoute,
-                    navController = navController,
-                )
+                PrimaryNavigation(currentRoute = currentRoute, navController = navController)
             }
         },
     ) { contentPadding ->
@@ -128,53 +132,101 @@ fun AppNavigation(profileViewModel: ProfileViewModel, todayViewModel: TodayViewM
             }
             composable(Route.Today) {
                 val todayState by todayViewModel.state.collectAsStateWithLifecycle()
-                TodayScreen(
-                    state = todayState,
-                    onRefresh = todayViewModel::refresh,
-                )
+                TodayScreen(state = todayState, onRefresh = todayViewModel::refresh)
             }
             composable(Route.Timetable) {
-                ComingSoonScreen("Timetable", "Your weekly classes will appear here.")
+                val timetableState by timetableViewModel.state.collectAsStateWithLifecycle()
+                TimetableScreen(
+                    state = timetableState,
+                    onRefresh = timetableViewModel::refresh,
+                    onPreviousWeek = timetableViewModel::previousWeek,
+                    onNextWeek = timetableViewModel::nextWeek,
+                    onSelectDay = timetableViewModel::selectDay,
+                )
             }
             composable(Route.Exams) {
-                ComingSoonScreen("Exams", "Your upcoming and past exams will appear here.")
+                val examsState by examsViewModel.state.collectAsStateWithLifecycle()
+                ExamsScreen(
+                    state = examsState,
+                    onRefresh = examsViewModel::refresh,
+                    onFilterSelected = examsViewModel::selectFilter,
+                )
             }
             composable(Route.Rooms) {
-                ComingSoonScreen("Rooms", "Free rooms and their schedules will appear here.")
+                val roomsState by roomsViewModel.state.collectAsStateWithLifecycle()
+                RoomsScreen(
+                    state = roomsState,
+                    onDayChange = roomsViewModel::onDayChange,
+                    onBlockChange = roomsViewModel::onBlockChange,
+                    onDurationChange = roomsViewModel::onDurationChange,
+                    onQueryChange = roomsViewModel::onQueryChange,
+                    onSelectRoom = roomsViewModel::selectRoom,
+                    onClearSelection = roomsViewModel::clearSelection,
+                    onRefresh = roomsViewModel::refresh,
+                )
             }
             composable(Route.Profile) {
-                ComingSoonScreen("Profile", "Your saved intake and group will appear here.")
+                val lookupState by quickLookupViewModel.state.collectAsStateWithLifecycle()
+                ProfileScreen(
+                    state = state,
+                    lookupState = lookupState,
+                    onLookupIntake = quickLookupViewModel::startLookup,
+                    onReturnToProfile = quickLookupViewModel::returnToProfile,
+                    onRetry = {
+                        profileViewModel.retryLoad()
+                        quickLookupViewModel.load()
+                    },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun PrimaryNavigation(
-    currentRoute: String?,
-    navController: NavHostController,
-) {
-    NavigationBar {
-        primaryDestinations.forEach { destination ->
-            NavigationBarItem(
-                selected = currentRoute == destination.route,
-                onClick = {
-                    navController.navigate(destination.route) {
-                        popUpTo(navController.graph.findStartDestination().id) {
-                            saveState = true
+private fun PrimaryNavigation(currentRoute: String?, navController: NavHostController) {
+    val palette = boardPalette()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.paper)
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        primaryDestinations.forEachIndexed { index, destination ->
+            val selected = currentRoute == destination.route
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 56.dp)
+                    .clickable(role = Role.Tab) {
+                        navController.navigate(destination.route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
                         }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                },
-                icon = {
-                    Icon(
-                        imageVector = destination.icon,
-                        contentDescription = null,
-                    )
-                },
-                label = { Text(destination.label) },
-            )
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = (index + 1).toString().padStart(2, '0'),
+                    style = BoardMono,
+                    color = if (selected) palette.signal else palette.muted,
+                )
+                Text(
+                    text = destination.label,
+                    style = BoardLabel,
+                    color = if (selected) palette.ink else palette.muted,
+                    maxLines = 1,
+                )
+                Row(
+                    modifier = Modifier
+                        .padding(top = 3.dp)
+                        .width(18.dp)
+                        .height(2.dp)
+                        .background(if (selected) palette.signal else palette.rule),
+                ) {}
+            }
         }
     }
 }
@@ -186,18 +238,20 @@ private fun OnboardingScreen(
     onContinue: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    when {
-        state.isLoading -> OnboardingStatus("Loading your profile...")
-        state.loadError != null -> OnboardingStatus(
-            message = state.loadError,
-            actionLabel = "Retry",
-            onAction = onRetry,
-        )
-        else -> OnboardingForm(
-            state = state,
-            onTpChange = onTpChange,
-            onContinue = onContinue,
-        )
+    BoardScreen(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .imePadding(),
+    ) {
+        when {
+            state.isLoading -> BoardNotice(message = "Loading your profile...")
+            state.loadError != null -> {
+                BoardNotice(message = state.loadError, tone = BoardTone.Alert)
+                BoardButton(label = "Retry", onClick = onRetry)
+            }
+            else -> OnboardingForm(state, onTpChange, onContinue)
+        }
     }
 }
 
@@ -207,115 +261,70 @@ private fun OnboardingForm(
     onTpChange: (String) -> Unit,
     onContinue: () -> Unit,
 ) {
+    val palette = boardPalette()
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 32.dp),
-        verticalArrangement = Arrangement.Center,
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        Text(text = "APU companion", style = BoardMono, color = palette.signal)
+        Text(text = "Start with your TP", style = BoardTitle, color = palette.ink)
         Text(
-            text = "APU Companion",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
+            text = "Your intake and group are stored on this device only.",
+            style = BoardBody,
+            color = palette.muted,
         )
-        Text(
-            text = "Set up your profile",
-            modifier = Modifier.padding(top = 12.dp),
-            style = MaterialTheme.typography.headlineMedium,
-        )
-        Text(
-            text = "Enter your TP number to sync your intake and group. Your profile stays on this device.",
-            modifier = Modifier.padding(top = 12.dp),
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        OutlinedTextField(
-            value = state.tp,
-            onValueChange = onTpChange,
-            enabled = !state.isSaving,
-            label = { Text("TP number") },
-            singleLine = true,
-            isError = state.tpError != null,
-            supportingText = state.tpError?.let { error ->
-                {
-                    Text(
-                        text = error,
-                        modifier = Modifier.semantics {
-                            liveRegion = LiveRegionMode.Polite
-                        },
-                    )
-                }
-            },
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Characters,
-                imeAction = ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(onDone = { onContinue() }),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 24.dp),
-        )
-        state.syncError?.let { error ->
-            Text(
-                text = error,
-                color = MaterialTheme.colorScheme.error,
+        Column {
+            Text(text = "TP number", style = BoardLabel, color = palette.muted)
+            BasicTextField(
+                value = state.tp,
+                onValueChange = onTpChange,
+                enabled = !state.isSaving,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { onContinue() }),
+                cursorBrush = SolidColor(palette.signal),
+                textStyle = BoardValue.copy(color = palette.ink),
                 modifier = Modifier
-                    .padding(top = 12.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
             )
-        }
-        Button(
-            onClick = onContinue,
-            enabled = !state.isSaving,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(top = 16.dp),
-        ) {
-            Text(if (state.isSaving) "Syncing profile..." else "Continue")
-        }
-    }
-}
-
-@Composable
-private fun OnboardingStatus(
-    message: String,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(message, style = MaterialTheme.typography.bodyLarge)
-        if (actionLabel != null && onAction != null) {
-            Button(
-                onClick = onAction,
+            Row(
                 modifier = Modifier
-                    .padding(top = 16.dp)
-                    .heightIn(min = 48.dp),
-            ) {
-                Text(actionLabel)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(if (state.tpError != null) palette.alert else palette.rule),
+            ) {}
+            state.tpError?.let { error ->
+                Text(
+                    text = error,
+                    style = BoardLabel,
+                    color = palette.alert,
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
         }
+        state.syncError?.let { error ->
+            BoardNotice(message = error, tone = BoardTone.Alert)
+        }
+        BoardButton(
+            label = if (state.isSaving) "Syncing..." else "Continue",
+            onClick = onContinue,
+            enabled = !state.isSaving,
+            primary = true,
+        )
     }
 }
 
 @Composable
 private fun ComingSoonScreen(title: String, description: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.headlineSmall)
-        Row(modifier = Modifier.padding(top = 12.dp)) {
-            Text("$title is coming soon. $description", style = MaterialTheme.typography.bodyLarge)
-        }
+    val palette = boardPalette()
+    BoardScreen(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Text(text = title, style = BoardTitle, color = palette.ink)
+        Text(text = description, style = BoardBody, color = palette.muted)
     }
 }
