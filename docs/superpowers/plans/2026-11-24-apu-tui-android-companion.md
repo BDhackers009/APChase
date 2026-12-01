@@ -54,31 +54,31 @@
 - Consumes: existing `src/config.rs`, `src/portal.rs`, `src/campus.rs`, `src/daily.rs`.
 - Produces: `apu_core::{Config, ConfigStore, PortalClient, ClassRow, Exam, ScheduledClass, ProfileData, CampusFetchResult, CampusIndex, RoomAvailability, RoomStatus, BlockFilter, DurationFilter, build_daily_snapshot, parse_exam, ApuClock}`.
 
-- [ ] **Step 1: Add the workspace and an empty core crate**
+- [x] **Step 1: Add the workspace and an empty core crate**
 
 Add `[workspace] members = ["crates/apu-core"]` to the root manifest and create `apu-core` with the existing non-UI dependencies. Keep the root binary package unchanged for this step.
 
-- [ ] **Step 2: Write the failing injected-path config test**
+- [x] **Step 2: Write the failing injected-path config test**
 
 Add `config_store_loads_from_explicit_path` in `crates/apu-core/src/config.rs`. It creates a temporary directory, writes a config file, calls `ConfigStore::new(path).load()`, and asserts the TP/intake values.
 
 Run: `cargo test -p apu-core config_store_loads_from_explicit_path`
 Expected: FAIL because `ConfigStore` does not exist.
 
-- [ ] **Step 3: Move the reusable modules into `apu-core`**
+- [x] **Step 3: Move the reusable modules into `apu-core`**
 
 Move the four modules, change their visibility to `pub`, replace `crate::config` paths with `apu_core::config`, and add `ConfigStore` with `load()` and `save()` using an injected path. Keep the existing desktop path construction in the TUI adapter.
 
-- [ ] **Step 4: Make the TUI depend on `apu-core`**
+- [x] **Step 4: Make the TUI depend on `apu-core`**
 
 Remove the moved `mod` declarations from `src/main.rs`, import the core types, and construct the desktop `ConfigStore` from the existing home path. Preserve current behavior and tests.
 
-- [ ] **Step 5: Run the full Rust suite**
+- [x] **Step 5: Run the full Rust suite**
 
 Run: `cargo fmt --check && cargo test --locked && cargo clippy --all-targets --all-features -- -D warnings`
 Expected: all existing 55 tests plus the new config test pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add Cargo.toml Cargo.lock src/main.rs crates/apu-core
@@ -104,7 +104,7 @@ git commit -m "refactor: extract shared Rust core"
   - `PortalClient::cached_exams(&self, cache: &CacheStore, intake) -> Result<Option<ExamSnapshot>>`
   - `PortalClient::refresh_exams(&self, cache: &CacheStore, intake) -> Result<ExamSnapshot>`
 
-- [ ] **Step 1: Write failing stale-fallback tests**
+- [x] **Step 1: Write failing stale-fallback tests**
 
 Add tests asserting:
   - a successful refresh writes a snapshot and returns `from_cache=false`, `stale=false`;
@@ -116,19 +116,19 @@ Add tests asserting:
 Run: `cargo test -p apu-core cache::tests`
 Expected: FAIL because snapshot types and methods do not exist.
 
-- [ ] **Step 2: Implement snapshot serialization and safe cache keys**
+- [x] **Step 2: Implement snapshot serialization and safe cache keys**
 
 Use versioned JSON with `fetched_at` and data. Percent-encode identity components for file names. Write through the existing atomic writer.
 
-- [ ] **Step 3: Implement separate cache-read and refresh methods**
+- [x] **Step 3: Implement separate cache-read and refresh methods**
 
 Cache reads return immediately with `from_cache=true` and computed staleness. Refresh methods update the cache atomically. A failed refresh returns an error to the caller; the Android repository keeps the already-emitted cached state and attaches the error there.
 
-- [ ] **Step 4: Add cache corruption and missing-snapshot tests**
+- [x] **Step 4: Add cache corruption and missing-snapshot tests**
 
 Verify corrupt JSON is ignored, missing snapshots produce a clear error, and no personal data appears in error text.
 
-- [ ] **Step 5: Run core tests and commit**
+- [x] **Step 5: Run core tests and commit**
 
 Run: `cargo test -p apu-core && cargo clippy -p apu-core --all-targets -- -D warnings`
 
@@ -158,7 +158,7 @@ git commit -m "feat: cache timetable and exam snapshots"
   - `Engine::refresh_exams(intake) -> Result<ExamSnapshot>`
   - `Engine::next_class(config: &Config, now: DateTime<FixedOffset>) -> Result<Option<ClassEvent>>`
 
-- [ ] **Step 1: Write failing next-class tests**
+- [x] **Step 1: Write failing next-class tests**
 
 Add tests for:
   - a later class in the current week;
@@ -171,15 +171,15 @@ Use a local mock HTTP server or injected fetch trait; no live APU requests in te
 Run: `cargo test -p apu-core engine::tests::next_class`
 Expected: FAIL because `Engine` does not exist.
 
-- [ ] **Step 2: Implement `Engine` and inject the portal boundary**
+- [x] **Step 2: Implement `Engine` and inject the portal boundary**
 
 Add a narrow fetch trait or test-only constructor so tests can supply synthetic portal responses. Production uses `PortalClient`.
 
-- [ ] **Step 3: Implement adjacent-week next-class lookup**
+- [x] **Step 3: Implement adjacent-week next-class lookup**
 
 Load the current week snapshot, find a class ending after `now`, then load the following week only when needed. Return the earliest valid class.
 
-- [ ] **Step 4: Run engine tests and commit**
+- [x] **Step 4: Run engine tests and commit**
 
 Run: `cargo test -p apu-core engine::tests`
 
@@ -207,22 +207,22 @@ git commit -m "feat: add shared engine and cross-week next class"
   - DTO records using strings, booleans, integers, and lists only.
   - `EngineError { code, message }` for stable error mapping.
 
-- [ ] **Step 1: Write the failing FFI round-trip test**
+- [x] **Step 1: Write the failing FFI round-trip test**
 
 Construct `ApuEngine` with temporary paths, save/load a synthetic config, and assert equality through the public FFI functions.
 
 Run: `cargo test -p apu-ffi`
 Expected: FAIL because the crate and scaffolding do not exist.
 
-- [ ] **Step 2: Create the `apu-ffi` cdylib and UDL contract**
+- [x] **Step 2: Create the `apu-ffi` cdylib and UDL contract**
 
 Add UniFFI 0.32.2, define records/functions/errors, and map core types without exposing Chrono, Ratatui, channels, or raw HTTP objects. Convert timestamps to RFC3339 strings or epoch seconds. Add a package-specific release profile with `panic = "unwind"` for `apu-ffi`, and catch panics at the FFI boundary.
 
-- [ ] **Step 3: Implement the bridge and error mapping**
+- [x] **Step 3: Implement the bridge and error mapping**
 
 Keep every method synchronous. Return stable error codes such as `network`, `parse`, `cache`, `config`, and `unknown`.
 
-- [ ] **Step 4: Add Android build scripts**
+- [x] **Step 4: Add Android build scripts**
 
 `build-android.sh` and `build-android.ps1` must:
   - require NDK r28 or newer;
@@ -232,7 +232,7 @@ Keep every method synchronous. Return stable error codes such as `network`, `par
   - copy `.so` files into `android/app/src/main/jniLibs`;
   - copy generated Kotlin into the configured source set.
 
-- [ ] **Step 5: Verify the bridge and commit**
+- [x] **Step 5: Verify the bridge and commit**
 
 Run: `cargo fmt --check && cargo test -p apu-ffi && cargo clippy -p apu-ffi --all-targets -- -D warnings`
 
@@ -266,26 +266,26 @@ git commit -m "feat: expose Rust engine through UniFFI"
   - `ProfileViewModel` exposing `StateFlow<ProfileUiState>`
   - Compose destinations `today`, `timetable`, `exams`, `rooms`, `profile`, and `onboarding`.
 
-- [ ] **Step 1: Create the minimum Gradle/Compose project needed to compile tests**
+- [x] **Step 1: Create the minimum Gradle/Compose project needed to compile tests**
 
 Pin current stable AGP, Kotlin, Compose, Gradle, UniFFI, and JNA versions compatible with JDK 17. Set `minSdk 24`, `compileSdk 37`, `targetSdk 36`, and package `com.bdhackers.aputui`. Add only the Internet permission.
 
-- [ ] **Step 2: Write the failing onboarding UI test**
+- [x] **Step 2: Write the failing onboarding UI test**
 
 Assert that a fresh install shows a TP field and primary `Continue` button, and that an empty TP shows validation instead of navigating.
 
 Run: `cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.bdhackers.aputui.OnboardingScreenTest`
 Expected: FAIL because onboarding is not implemented.
 
-- [ ] **Step 3: Implement repository and ViewModel interfaces**
+- [x] **Step 3: Implement repository and ViewModel interfaces**
 
 `RustApuRepository` owns one application-scoped `ApuEngine` constructed with `context.noBackupFilesDir` and `context.cacheDir`, dispatches blocking engine calls on a bounded engine dispatcher, and exposes `close()` for deterministic cleanup. `ProfileViewModel` loads config, exposes loading/error state, and syncs a TP.
 
-- [ ] **Step 4: Implement onboarding and bottom navigation**
+- [x] **Step 4: Implement onboarding and bottom navigation**
 
 Use Material 3, sentence-case labels, 48dp targets, font scaling, and safe-area insets. Show onboarding when no TP is saved.
 
-- [ ] **Step 5: Install on the phone and commit**
+- [x] **Step 5: Install on the phone and commit**
 
 Build and install the debug APK over wireless ADB. Verify the app launches and onboarding renders without the keyboard covering the primary action.
 
@@ -307,7 +307,7 @@ git commit -m "feat: scaffold Android app and onboarding"
 - Consumes: `ApuRepository`, core daily snapshot and cache DTOs.
 - Produces: `TodayUiState` with `nextClass`, `todayClasses`, `nextExam`, `timetableFreshness`, `examFreshness`, `offline`, `stale`, `loading`, and `error`.
 
-- [ ] **Step 1: Write failing ViewModel tests**
+- [x] **Step 1: Write failing ViewModel tests**
 
 Use a fake repository to assert:
   - cached data is emitted immediately;
@@ -319,19 +319,19 @@ Use a fake repository to assert:
 Run: `cd android && ./gradlew :app:testDebugUnitTest --tests com.bdhackers.aputui.TodayViewModelTest`
 Expected: FAIL because the ViewModel does not exist.
 
-- [ ] **Step 2: Implement `TodayViewModel`**
+- [x] **Step 2: Implement `TodayViewModel`**
 
 Load config, request current and adjacent-week snapshots, refresh in the background, and expose one immutable `StateFlow`.
 
-- [ ] **Step 3: Write failing Compose tests**
+- [x] **Step 3: Write failing Compose tests**
 
 Assert next class, countdown, room, next exam, stale banner, refresh button, empty state, and error state render with semantic labels.
 
-- [ ] **Step 4: Implement `TodayScreen`**
+- [x] **Step 4: Implement `TodayScreen`**
 
 Use content-sized cards and one accent for the next class. No full-height empty panels, gradients, glow, emoji, or all-caps labels.
 
-- [ ] **Step 5: Run tests, verify on device, and commit**
+- [x] **Step 5: Run tests, verify on device, and commit**
 
 Run unit and instrumentation tests, then verify Today at default font size and increased font scale on the SM-A346E.
 
