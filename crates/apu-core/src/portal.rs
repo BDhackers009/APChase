@@ -489,6 +489,9 @@ struct IntakeGroup {
 
 pub fn parse_timetable_html(html: &str) -> Result<Vec<ClassRow>> {
     let lowercase = html.to_ascii_lowercase();
+    if lowercase.contains("no available information") {
+        return Ok(Vec::new());
+    }
     if !lowercase.contains("<table") {
         return Err(CoreError::Parse);
     }
@@ -742,6 +745,15 @@ mod tests {
     #[test]
     fn html_error_page_is_not_an_empty_timetable() {
         assert!(super::parse_timetable_html("<html><body>upstream error</body></html>").is_err());
+    }
+
+    #[test]
+    fn no_available_information_is_a_valid_empty_timetable() {
+        let html = "<html><body><p>No available information</p></body></html>";
+        assert_eq!(
+            super::parse_timetable_html(html).expect("legitimate empty week"),
+            Vec::<super::ClassRow>::new()
+        );
     }
 
     #[test]
