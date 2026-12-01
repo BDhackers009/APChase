@@ -1,7 +1,7 @@
 # APU Android Companion Design
 
-Date: 2026-11-24  
-Status: Proposed for approval  
+Date: 2026-11-24
+Status: Proposed for approval
 Scope: Native Android app backed by a shared Rust engine; existing TUI remains
 
 ## Intent and why
