@@ -9,6 +9,7 @@ import com.bdhackers.aputui.data.ApuRepository
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.DailySnapshot
 import com.bdhackers.aputui.engine.EngineConfig
+import com.bdhackers.aputui.engine.EngineException
 import com.bdhackers.aputui.engine.ExamEvent
 import com.bdhackers.aputui.engine.ExamSnapshot
 import com.bdhackers.aputui.engine.Freshness
@@ -32,6 +33,7 @@ data class TodayFreshness(
     val refreshedAt: String? = null,
     val ageSeconds: Long? = null,
     val stale: Boolean = true,
+    val fromCache: Boolean = false,
 )
 
 data class TodayUiState(
@@ -40,12 +42,16 @@ data class TodayUiState(
     val nextExam: ExamEvent? = null,
     val unknownExamCount: UInt = 0u,
     val timetableFreshness: TodayFreshness = TodayFreshness(),
+    val nextClassFreshness: TodayFreshness = timetableFreshness,
     val examFreshness: TodayFreshness = TodayFreshness(),
     val offline: Boolean = false,
-    val stale: Boolean = true,
+    val stale: Boolean = false,
     val loading: Boolean = true,
     val error: String? = null,
-)
+) {
+    val hasCachedData: Boolean
+        get() = timetableFreshness.fromCache || nextClassFreshness.fromCache || examFreshness.fromCache
+}
 
 class TodayViewModel(
     private val repository: ApuRepository,
@@ -121,6 +127,7 @@ class TodayViewModel(
             now = nowString,
             freshness = Freshness(null, null),
         )
+        val nextClassFromAdjacent = daily.nextClass == null && nextDaily.nextClass != null
 
         return CachedRequest(
             config = config,
@@ -128,9 +135,12 @@ class TodayViewModel(
             currentWeek = currentWeekKey,
             nextWeek = nextWeekKey,
             timetable = timetable,
+            nextTimetable = nextTimetable,
             exams = exams,
             daily = daily,
+            nextDaily = nextDaily,
             cachedNextClass = daily.nextClass ?: nextDaily.nextClass,
+            nextClassFromAdjacent = nextClassFromAdjacent,
         )
     }
 
@@ -139,6 +149,7 @@ class TodayViewModel(
         val nextTimetableResult = capture { repository.refreshTimetable(config.intake, config.group, nextWeek) }
         val examsResult = capture { repository.refreshExams(config.intake) }
         val timetable = timetableResult.getOrNull() ?: this.timetable
+        val nextTimetable = nextTimetableResult.getOrNull() ?: this.nextTimetable
         val exams = examsResult.getOrNull() ?: this.exams
         val freshness = Freshness(timetable?.refreshedAt, exams?.refreshedAt)
         val dailyResult = capture {
@@ -154,35 +165,77 @@ class TodayViewModel(
         val nextClassResult = capture { repository.nextClass(now) }
         val timetableFailed = timetableResult.isFailure || nextTimetableResult.isFailure
         val examsFailed = examsResult.isFailure
-        val refreshFailed = timetableFailed || examsFailed || dailyResult.isFailure || nextClassResult.isFailure
+        val refreshFailure = listOf(
+            timetableResult,
+            nextTimetableResult,
+            examsResult,
+            dailyResult,
+            nextClassResult,
+        ).firstOrNull { it.isFailure }
+        val failure = refreshFailure?.exceptionOrNull()
+        val parseFailure = failure is EngineException && failure.code() == "parse"
+        val networkFailure = refreshFailure != null && !parseFailure
+        val hasCachedData = timetable != null || exams != null || cachedNextClass != null ||
+            this.daily.todayClasses.isNotEmpty()
         val timetableFreshness = timetable.freshness(daily.timetableAgeSeconds, timetableFailed)
         val examFreshness = exams.freshness(daily.examAgeSeconds, examsFailed)
+        val nextClass = nextClassResult.getOrNull() ?: daily.nextClass ?: cachedNextClass
+        val nextClassFreshness = when {
+            nextClass == null -> TodayFreshness(
+                refreshedAt = null,
+                ageSeconds = nextDaily.timetableAgeSeconds?.coerceAtLeast(0),
+                stale = refreshFailure != null || nextDaily.timetableAgeSeconds == null ||
+                    isStaleAge(nextDaily.timetableAgeSeconds),
+            )
+            nextClassFromAdjacent && nextClassResult.getOrNull() == null ->
+                nextTimetable.freshness(nextDaily.timetableAgeSeconds, nextTimetableResult.isFailure)
+            else -> timetableFreshness
+        }
+        val error = when {
+            refreshFailure == null -> null
+            parseFailure || hasCachedData -> "Couldn't refresh. Showing saved data."
+            else -> "Couldn't refresh today's schedule. Check your connection and try again."
+        }
 
         return TodayUiState(
-            nextClass = nextClassResult.getOrNull() ?: daily.nextClass ?: cachedNextClass,
+            nextClass = nextClass,
             todayClasses = daily.todayClasses.toList(),
             nextExam = daily.nextExam,
             unknownExamCount = daily.unknownExams,
             timetableFreshness = timetableFreshness,
+            nextClassFreshness = nextClassFreshness,
             examFreshness = examFreshness,
-            offline = refreshFailed,
-            stale = refreshFailed || timetableFreshness.stale || examFreshness.stale,
+            offline = networkFailure,
+            stale = refreshFailure != null || timetableFreshness.stale ||
+                examFreshness.stale || nextClassFreshness.stale,
             loading = false,
-            error = if (refreshFailed) "Couldn't refresh. Showing saved data." else null,
+            error = error,
         )
     }
 
     private fun CachedRequest.cachedState(): TodayUiState {
         val timetableFreshness = timetable.freshness(daily.timetableAgeSeconds, failed = false)
         val examFreshness = exams.freshness(daily.examAgeSeconds, failed = false)
+        val nextClassFreshness = when {
+            cachedNextClass == null -> TodayFreshness(
+                refreshedAt = null,
+                ageSeconds = nextDaily.timetableAgeSeconds?.coerceAtLeast(0),
+                stale = nextDaily.timetableAgeSeconds == null ||
+                    isStaleAge(nextDaily.timetableAgeSeconds),
+            )
+            nextClassFromAdjacent ->
+                nextTimetable.freshness(nextDaily.timetableAgeSeconds, failed = false)
+            else -> timetableFreshness
+        }
         return TodayUiState(
             nextClass = cachedNextClass,
             todayClasses = daily.todayClasses.toList(),
             nextExam = daily.nextExam,
             unknownExamCount = daily.unknownExams,
             timetableFreshness = timetableFreshness,
+            nextClassFreshness = nextClassFreshness,
             examFreshness = examFreshness,
-            stale = timetableFreshness.stale || examFreshness.stale,
+            stale = timetableFreshness.stale || examFreshness.stale || nextClassFreshness.stale,
             loading = true,
         )
     }
@@ -205,6 +258,7 @@ class TodayViewModel(
                 refreshedAt = this?.refreshedAt,
                 ageSeconds = ageSeconds?.coerceAtLeast(0),
                 stale = failed || this == null || this.stale || isStaleAge(ageSeconds),
+                fromCache = this?.fromCache ?: false,
             )
 
         private fun ExamSnapshot?.freshness(ageSeconds: Long?, failed: Boolean): TodayFreshness =
@@ -212,6 +266,7 @@ class TodayViewModel(
                 refreshedAt = this?.refreshedAt,
                 ageSeconds = ageSeconds?.coerceAtLeast(0),
                 stale = failed || this == null || this.stale || isStaleAge(ageSeconds),
+                fromCache = this?.fromCache ?: false,
             )
 
         private fun isStaleAge(ageSeconds: Long?): Boolean =
@@ -234,7 +289,10 @@ private data class CachedRequest(
     val currentWeek: String,
     val nextWeek: String,
     val timetable: TimetableSnapshot?,
+    val nextTimetable: TimetableSnapshot?,
     val exams: ExamSnapshot?,
     val daily: DailySnapshot,
+    val nextDaily: DailySnapshot,
     val cachedNextClass: ClassEvent?,
+    val nextClassFromAdjacent: Boolean,
 )
