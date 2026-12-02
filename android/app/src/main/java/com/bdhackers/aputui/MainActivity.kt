@@ -9,6 +9,8 @@ import com.bdhackers.aputui.attendance.AttendanceViewModel
 import com.bdhackers.aputui.navigation.AppNavigation
 import com.bdhackers.aputui.exams.ExamsViewModel
 import com.bdhackers.aputui.profile.ProfileQuickLookupViewModel
+import com.bdhackers.aputui.profile.QuickLookupViewModel
+import com.bdhackers.aputui.profile.SharedPreferencesSavedLookupStore
 import com.bdhackers.aputui.profile.ProfileViewModel
 import com.bdhackers.aputui.rooms.RoomsViewModel
 import com.bdhackers.aputui.schedule.TimetableViewModel
@@ -49,6 +51,10 @@ class MainActivity : ComponentActivity() {
             this,
             AttendanceViewModel.factory(app.attendanceRepository, app.signRepository, app.authSession),
         )[AttendanceViewModel::class.java]
+        val studentLookupViewModel = ViewModelProvider(
+            this,
+            QuickLookupViewModel.factory(repository, SharedPreferencesSavedLookupStore(applicationContext)),
+        )[QuickLookupViewModel::class.java]
         setContent {
             ApuCompanionTheme {
                 AppNavigation(
@@ -60,6 +66,7 @@ class MainActivity : ComponentActivity() {
                     quickLookupViewModel,
                     attendanceViewModel,
                     app.authApi,
+                    studentLookupViewModel,
                 )
             }
         }

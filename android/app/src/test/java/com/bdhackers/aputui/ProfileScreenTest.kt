@@ -40,6 +40,7 @@ class ProfileScreenTest {
                         savedGroup = "GROUP-TEST",
                     ),
                     onLookupIntake = { selected = it },
+                    onQuickLookup = {},
                     onReturnToProfile = {},
                     onRetry = {},
                 )
@@ -72,6 +73,7 @@ class ProfileScreenTest {
                         activeGroup = "GROUP-TEST",
                     ),
                     onLookupIntake = {},
+                    onQuickLookup = {},
                     onReturnToProfile = { returns += 1 },
                     onRetry = {},
                 )
@@ -97,6 +99,7 @@ class ProfileScreenTest {
                     ),
                     lookupState = ProfileQuickLookupUiState(),
                     onLookupIntake = {},
+                    onQuickLookup = {},
                     onReturnToProfile = {},
                     onRetry = { retries += 1 },
                 )
@@ -125,6 +128,7 @@ class ProfileScreenTest {
                             activeGroup = "GROUP-TEST",
                         ),
                         onLookupIntake = {},
+                        onQuickLookup = {},
                         onReturnToProfile = {},
                         onRetry = {},
                     )
@@ -149,6 +153,7 @@ class ProfileScreenTest {
                             savedGroup = "GROUP-TEST",
                         ),
                         onLookupIntake = {},
+                        onQuickLookup = {},
                         onReturnToProfile = {},
                         onRetry = {},
                     )

@@ -127,6 +127,7 @@ fun ProfileScreen(
     state: ProfileUiState,
     lookupState: ProfileQuickLookupUiState,
     onLookupIntake: (String) -> Unit,
+    onQuickLookup: () -> Unit,
     onReturnToProfile: () -> Unit,
     onRetry: () -> Unit,
 ) {
@@ -146,6 +147,11 @@ fun ProfileScreen(
                 BoardRow(leading = "TP", value = state.tp.ifBlank { "Not set" })
                 BoardRow(leading = "Intake", value = state.intake.ifBlank { "Not set" })
                 BoardRow(leading = "Group", value = state.group.ifBlank { "Not set" })
+                BoardAction(
+                    label = "Look up a student",
+                    onClick = onQuickLookup,
+                    variant = BoardActionVariant.Primary,
+                )
                 if (lookupState.isActive) {
                     BoardSection(title = "Quick lookup", trailing = "preview")
                     BoardRow(

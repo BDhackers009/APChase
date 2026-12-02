@@ -55,6 +55,8 @@ import com.bdhackers.aputui.auth.AuthScreen
 import com.bdhackers.aputui.exams.ExamsScreen
 import com.bdhackers.aputui.exams.ExamsViewModel
 import com.bdhackers.aputui.profile.ProfileQuickLookupViewModel
+import com.bdhackers.aputui.profile.QuickLookupScreen
+import com.bdhackers.aputui.profile.QuickLookupViewModel
 import com.bdhackers.aputui.profile.ProfileScreen
 import com.bdhackers.aputui.profile.ProfileUiState
 import com.bdhackers.aputui.profile.ProfileViewModel
@@ -85,6 +87,7 @@ private object Route {
     const val Profile = "profile"
     const val Attendance = "attendance"
     const val Auth = "auth"
+    const val Lookup = "lookup"
     const val Onboarding = "onboarding"
 }
 
@@ -109,6 +112,7 @@ fun AppNavigation(
     quickLookupViewModel: ProfileQuickLookupViewModel,
     attendanceViewModel: AttendanceViewModel,
     authApi: AuthApi,
+    studentLookupViewModel: QuickLookupViewModel,
 ) {
     val state by profileViewModel.state.collectAsStateWithLifecycle()
     val navController = rememberNavController()
@@ -191,6 +195,7 @@ fun AppNavigation(
                     state = state,
                     lookupState = lookupState,
                     onLookupIntake = quickLookupViewModel::startLookup,
+                    onQuickLookup = { navController.navigate(Route.Lookup) },
                     onReturnToProfile = quickLookupViewModel::returnToProfile,
                     onRetry = {
                         profileViewModel.retryLoad()
@@ -207,6 +212,28 @@ fun AppNavigation(
                     onOtpChange = attendanceViewModel::onOtpChange,
                     onSign = { attendanceViewModel.sign(attendanceState.otp) },
                     onRefresh = attendanceViewModel::refresh,
+                )
+            }
+            composable(Route.Lookup) {
+                val lookupState by studentLookupViewModel.state.collectAsStateWithLifecycle()
+                QuickLookupScreen(
+                    state = lookupState,
+                    onQueryChange = studentLookupViewModel::onQueryChange,
+                    onLookup = studentLookupViewModel::lookup,
+                    onSelectIntake = studentLookupViewModel::selectIntake,
+                    onPreviousWeek = studentLookupViewModel::previousWeek,
+                    onNextWeek = studentLookupViewModel::nextWeek,
+                    onSelectDay = studentLookupViewModel::selectDay,
+                    onSection = studentLookupViewModel::selectSection,
+                    onReload = studentLookupViewModel::reload,
+                    onSaveIntake = studentLookupViewModel::saveCurrentIntake,
+                    onUseIntake = studentLookupViewModel::useIntake,
+                    onRemoveIntake = studentLookupViewModel::removeIntake,
+                    onClearSavedIntakes = studentLookupViewModel::clearSavedIntakes,
+                    onClear = {
+                        studentLookupViewModel.clear()
+                        navController.popBackStack()
+                    },
                 )
             }
             composable(Route.Auth) {
