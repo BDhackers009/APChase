@@ -4,17 +4,16 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Launcher icon is deferred to Task 9; no unapproved asset is shipped. -->
     <application
         android:name=".ApuApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
+        android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.ApuCompanion"
-        android:usesCleartextTraffic="false"
-        tools:ignore="MissingApplicationIcon">
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"

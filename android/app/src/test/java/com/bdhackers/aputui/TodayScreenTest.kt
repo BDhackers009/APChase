@@ -2,8 +2,10 @@ package com.bdhackers.aputui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -109,6 +111,80 @@ class TodayScreenTest {
 
         composeRule.onNodeWithText("Loading today's schedule...").assertIsDisplayed()
         composeRule.onNodeWithText("Refresh").assertIsNotEnabled()
+    }
+
+    @Test
+    fun runningClassShowsInProgressAndEndTime() {
+        val runningNow = OffsetDateTime.parse("2026-11-25T11:30:00+08:00")
+        val state = populatedState.copy(todayClasses = listOf(nextClass))
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = state, onRefresh = {}, now = runningNow)
+            }
+        }
+
+        composeRule.onNodeWithText("Class in progress").assertIsDisplayed()
+        composeRule.onNodeWithText("12:00").assertIsDisplayed()
+        composeRule.onAllNodesWithText("In progress").assertCountEquals(1)
+        composeRule.onAllNodesWithText("in progress").assertCountEquals(1)
+    }
+
+    @Test
+    fun nextClassOnFollowingDayShowsNoMoreClassesToday() {
+        val evening = OffsetDateTime.parse("2026-11-25T18:00:00+08:00")
+        val tomorrow = nextClass.copy(
+            start = "2026-11-26T10:45:00+08:00",
+            end = "2026-11-26T12:45:00+08:00",
+        )
+        val state = populatedState.copy(nextClass = tomorrow, todayClasses = emptyList())
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = state, onRefresh = {}, now = evening)
+            }
+        }
+
+        composeRule.onNodeWithText("No more classes today").assertIsDisplayed()
+        composeRule.onNodeWithText("Next: Thu, 26 Nov, 10:45").assertIsDisplayed()
+        composeRule.onNodeWithText("No classes left today.").assertIsDisplayed()
+    }
+
+    @Test
+    fun utcTimestampOnNextApuDayShowsNoMoreClassesToday() {
+        val evening = OffsetDateTime.parse("2026-11-25T18:00:00+08:00")
+        val tomorrow = nextClass.copy(
+            start = "2026-11-25T17:00:00Z",
+            end = "2026-11-25T19:00:00Z",
+        )
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState.copy(nextClass = tomorrow, todayClasses = emptyList()),
+                    onRefresh = {},
+                    now = evening,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("No more classes today").assertIsDisplayed()
+        composeRule.onNodeWithText("Next: Thu, 26 Nov, 01:00").assertIsDisplayed()
+    }
+
+    @Test
+    fun finishedClassDoesNotClaimItIsStartingNow() {
+        val afternoon = OffsetDateTime.parse("2026-11-25T13:00:00+08:00")
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState.copy(todayClasses = emptyList()),
+                    onRefresh = {},
+                    now = afternoon,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Class finished").assertIsDisplayed()
+        composeRule.onNodeWithText("Finished").assertIsDisplayed()
+        composeRule.onNodeWithText("Starting now").assertIsNotDisplayed()
     }
 
     @Test

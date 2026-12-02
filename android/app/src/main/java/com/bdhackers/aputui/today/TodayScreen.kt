@@ -46,6 +46,25 @@ private val ShortDateFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLIS
 private val ClassDateFormat = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
 private val TimeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 
+private enum class ClassPhase { InProgress, NextToday, NoMoreToday, Finished }
+
+private fun classPhase(
+    now: OffsetDateTime,
+    start: OffsetDateTime?,
+    end: OffsetDateTime?,
+): ClassPhase? {
+    if (start == null || end == null) return null
+    val apuNow = now.withOffsetSameInstant(ApuZone)
+    val apuStart = start.withOffsetSameInstant(ApuZone)
+    return when {
+        now >= start && now < end -> ClassPhase.InProgress
+        now >= end -> ClassPhase.Finished
+        apuStart.toLocalDate() == apuNow.toLocalDate() -> ClassPhase.NextToday
+        apuStart.toLocalDate() > apuNow.toLocalDate() -> ClassPhase.NoMoreToday
+        else -> ClassPhase.Finished
+    }
+}
+
 @Composable
 fun TodayScreen(
     state: TodayUiState,
@@ -98,6 +117,7 @@ fun TodayScreen(
                 TodayClassesBlock(
                     classes = state.todayClasses,
                     freshness = state.timetableFreshness,
+                    now = now,
                 )
                 ExamBlock(
                     exam = state.nextExam,
@@ -118,7 +138,14 @@ private fun NextClassBlock(
     val palette = boardPalette()
     val start = parseTimestamp(nextClass.start)
     val end = parseTimestamp(nextClass.end)
-    BoardSection(index = "01", title = "Next class", trailing = freshness.ageSeconds.freshnessLabel())
+    val phase = classPhase(now, start, end)
+    val sectionTitle = when (phase) {
+        ClassPhase.InProgress -> "Class in progress"
+        ClassPhase.NoMoreToday -> "No more classes today"
+        ClassPhase.Finished -> "Class finished"
+        else -> "Next class"
+    }
+    BoardSection(index = "01", title = sectionTitle, trailing = freshness.ageSeconds.freshnessLabel())
 
     Row(
         modifier = Modifier
@@ -127,18 +154,45 @@ private fun NextClassBlock(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
+        val heroTime = if (phase == ClassPhase.InProgress || phase == ClassPhase.Finished) {
+            end?.format(TimeFormat)
+        } else {
+            start?.format(TimeFormat)
+        }
         Text(
-            text = start?.format(TimeFormat) ?: "--:--",
+            text = heroTime ?: "--:--",
             style = BoardDisplay,
             color = palette.ink,
             modifier = Modifier.semantics {
-                contentDescription = "Class starts at " + (start?.format(TimeFormat) ?: "unknown time")
+                contentDescription = if (phase == ClassPhase.InProgress) {
+                    "Class ends at " + (heroTime ?: "unknown time")
+                } else {
+                    "Class starts at " + (heroTime ?: "unknown time")
+                }
             },
         )
-        BoardPill(text = classCountdown(now, start), tone = BoardTone.Signal)
+        when (phase) {
+            ClassPhase.InProgress -> BoardPill(text = "In progress", tone = BoardTone.Signal)
+            ClassPhase.Finished -> BoardPill(text = "Finished", tone = BoardTone.Neutral)
+            else -> BoardPill(text = classCountdown(now, start), tone = BoardTone.Signal)
+        }
     }
 
     Text(text = nextClass.module, style = BoardValue, color = palette.ink)
+    if (phase == ClassPhase.NoMoreToday && start != null) {
+        Text(
+            text = "Next: " + start.format(ClassDateFormat) + ", " + start.format(TimeFormat),
+            style = BoardBody,
+            color = palette.muted,
+        )
+    }
+    if (phase == ClassPhase.InProgress && end != null) {
+        Text(
+            text = "Until " + end.format(TimeFormat),
+            style = BoardBody,
+            color = palette.muted,
+        )
+    }
     BoardRow(leading = "Room", value = nextClass.room, mono = true)
     if (nextClass.lecturer.isNotBlank()) {
         BoardRow(leading = "Lecturer", value = nextClass.lecturer)
@@ -150,6 +204,7 @@ private fun NextClassBlock(
 private fun TodayClassesBlock(
     classes: List<ClassEvent>,
     freshness: TodayFreshness,
+    now: OffsetDateTime,
 ) {
     BoardSection(
         index = "02",
@@ -185,6 +240,13 @@ private fun TodayClassesBlock(
                             text = classEvent.lecturer,
                             style = BoardLabel,
                             color = boardPalette().muted,
+                        )
+                    }
+                    if (classPhase(now, start, end) == ClassPhase.InProgress) {
+                        Text(
+                            text = "in progress",
+                            style = BoardLabel,
+                            color = boardPalette().signal,
                         )
                     }
                 }
@@ -239,7 +301,9 @@ private fun ExamBlock(
 }
 
 private fun parseTimestamp(value: String): OffsetDateTime? =
-    runCatching { OffsetDateTime.parse(value) }.getOrNull()
+    runCatching {
+        OffsetDateTime.parse(value).withOffsetSameInstant(ApuZone)
+    }.getOrNull()
 
 private fun classSchedule(start: OffsetDateTime?, end: OffsetDateTime?): String =
     if (start != null && end != null) {

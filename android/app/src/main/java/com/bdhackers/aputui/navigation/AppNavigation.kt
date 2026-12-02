@@ -54,6 +54,7 @@ import com.bdhackers.aputui.today.TodayScreen
 import com.bdhackers.aputui.today.TodayViewModel
 import com.bdhackers.aputui.ui.theme.BoardBody
 import com.bdhackers.aputui.ui.theme.BoardAction
+import com.bdhackers.aputui.ui.theme.APChaseMark
 import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardLabel
 import com.bdhackers.aputui.ui.theme.BoardMono
@@ -269,8 +270,9 @@ private fun OnboardingForm(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(text = "APU companion", style = BoardMono, color = palette.signal)
-        Text(text = "Start with your TP", style = BoardTitle, color = palette.ink)
+        APChaseMark()
+        Text(text = "APChase", style = BoardTitle, color = palette.ink)
+        Text(text = "Start with your TP", style = BoardValue, color = palette.muted)
         Text(
             text = "Your intake and group are stored on this device only.",
             style = BoardBody,

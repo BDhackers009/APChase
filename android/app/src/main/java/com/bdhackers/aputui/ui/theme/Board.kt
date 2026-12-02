@@ -2,6 +2,7 @@ package com.bdhackers.aputui.ui.theme
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -20,7 +22,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -352,6 +356,28 @@ fun BoardNotice(
                 Text(text = detail, style = BoardLabel, color = palette.muted)
             }
         }
+    }
+}
+
+@Composable
+fun APChaseMark(modifier: Modifier = Modifier) {
+    val palette = boardPalette()
+    Canvas(modifier = modifier.size(width = 64.dp, height = 22.dp)) {
+        val ruleY = size.height - 2.dp.toPx()
+        drawLine(
+            color = palette.rule,
+            start = Offset(0f, ruleY),
+            end = Offset(size.width, ruleY),
+            strokeWidth = 1.dp.toPx(),
+        )
+        val caretX = size.width * 0.62f
+        val path = Path().apply {
+            moveTo(caretX, ruleY - 6.dp.toPx())
+            lineTo(caretX - 3.dp.toPx(), ruleY - 1.dp.toPx())
+            lineTo(caretX + 3.dp.toPx(), ruleY - 1.dp.toPx())
+            close()
+        }
+        drawPath(path = path, color = palette.signal)
     }
 }
 
