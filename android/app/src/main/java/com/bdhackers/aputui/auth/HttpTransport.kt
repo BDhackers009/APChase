@@ -1,0 +1,44 @@
+package com.bdhackers.aputui.auth
+
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+interface HttpTransport {
+    suspend fun get(url: String, headers: Map<String, String> = emptyMap()): String
+    suspend fun post(url: String, body: String, headers: Map<String, String> = emptyMap()): String
+}
+
+class UrlConnectionTransport : HttpTransport {
+    override suspend fun get(url: String, headers: Map<String, String>): String =
+        request("GET", url, null, headers)
+
+    override suspend fun post(url: String, body: String, headers: Map<String, String>): String =
+        request("POST", url, body, headers)
+
+    private suspend fun request(
+        method: String,
+        url: String,
+        body: String?,
+        headers: Map<String, String>,
+    ): String = withContext(Dispatchers.IO) {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.requestMethod = method
+        connection.connectTimeout = 20_000
+        connection.readTimeout = 20_000
+        headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }
+        if (body != null) {
+            connection.doOutput = true
+            connection.outputStream.use { stream ->
+                stream.write(body.toByteArray(StandardCharsets.UTF_8))
+            }
+        }
+        val status = connection.responseCode
+        val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+        val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+        if (status !in 200..299) throw IllegalStateException("HTTP " + status)
+        text
+    }
+}
