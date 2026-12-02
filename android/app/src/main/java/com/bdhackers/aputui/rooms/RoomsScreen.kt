@@ -25,7 +25,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.engine.RoomAvailability
-import com.bdhackers.aputui.ui.theme.BoardButton
+import com.bdhackers.aputui.ui.theme.BoardAction
+import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardEmpty
 import com.bdhackers.aputui.ui.theme.BoardHeader
 import com.bdhackers.aputui.ui.theme.BoardNotice
@@ -81,7 +82,9 @@ fun RoomsScreen(
     onRefresh: () -> Unit,
 ) {
     val palette = boardPalette()
+    val selected = state.selectedRoom
     LazyColumn(modifier = Modifier.fillMaxSize().background(palette.paper)) {
+        if (selected == null) {
         item(key = "top") {
             BoardScreen {
                 BoardHeader(
@@ -133,8 +136,8 @@ fun RoomsScreen(
                 )
             }
         }
+        }
 
-        val selected = state.selectedRoom
         if (selected != null) {
             item(key = "detail") {
                 Column(
@@ -175,10 +178,11 @@ private fun FilterRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         options.forEach { (value, label) ->
-            BoardButton(
+            BoardAction(
                 label = label,
                 onClick = { onSelect(value) },
-                primary = value == selected,
+                variant = BoardActionVariant.Filter,
+                selected = value == selected,
             )
         }
     }
@@ -209,7 +213,12 @@ private fun RoomRow(room: RoomAvailability, onSelect: (RoomAvailability) -> Unit
 
 @Composable
 private fun RoomDetail(room: RoomAvailability, onBack: () -> Unit) {
-    BoardSection(title = room.room, trailing = room.statusLabel())
+    BoardHeader(
+        title = room.room,
+        note = "Room detail",
+        actionLabel = "Back",
+        onAction = onBack,
+    )
     BoardPill(text = room.statusLabel(), tone = room.statusTone())
     if (room.status == "unknown") {
         BoardNotice(
@@ -245,7 +254,6 @@ private fun RoomDetail(room: RoomAvailability, onBack: () -> Unit) {
             )
         }
     }
-    BoardButton(label = "Back to rooms", onClick = onBack, primary = true)
 }
 
 private fun RoomAvailability.statusLabel(): String = when (status) {

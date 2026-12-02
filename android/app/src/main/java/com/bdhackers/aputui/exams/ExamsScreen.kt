@@ -15,7 +15,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.engine.Exam
 import com.bdhackers.aputui.ui.theme.BoardBody
-import com.bdhackers.aputui.ui.theme.BoardButton
+import com.bdhackers.aputui.ui.theme.BoardAction
+import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardEmpty
 import com.bdhackers.aputui.ui.theme.BoardHeader
 import com.bdhackers.aputui.ui.theme.BoardNotice
@@ -55,10 +56,11 @@ fun ExamsScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             ExamGroupFilter.entries.forEach { filter ->
-                BoardButton(
+                BoardAction(
                     label = filter.label,
                     onClick = { onFilterSelected(filter) },
-                    primary = filter == state.filter,
+                    variant = BoardActionVariant.Filter,
+                    selected = filter == state.filter,
                 )
             }
         }

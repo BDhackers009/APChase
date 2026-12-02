@@ -113,7 +113,7 @@ class RoomsScreenTest {
         composeRule.onNodeWithText("TEST101").assertIsDisplayed()
         composeRule.onNodeWithText("09:00 - 10:00").assertIsDisplayed()
         composeRule.onNodeWithText("Synthetic lecturer").assertIsDisplayed()
-        composeRule.onNodeWithText("Back to rooms").performClick()
+        composeRule.onNodeWithText("Back").performClick()
         assertEquals(1, cleared)
     }
 

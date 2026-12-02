@@ -21,7 +21,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.bdhackers.aputui.data.ApuRepository
-import com.bdhackers.aputui.ui.theme.BoardButton
+import com.bdhackers.aputui.ui.theme.BoardAction
+import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardEmpty
 import com.bdhackers.aputui.ui.theme.BoardHeader
 import com.bdhackers.aputui.ui.theme.BoardNotice
@@ -138,7 +139,7 @@ fun ProfileScreen(
                     state.isLoading -> BoardEmpty(message = "Loading your profile...")
                     state.loadError != null -> {
                         BoardNotice(message = requireNotNull(state.loadError), tone = BoardTone.Alert)
-                        BoardButton(label = "Retry", onClick = onRetry)
+                        BoardAction(label = "Retry", onClick = onRetry)
                     }
                 }
                 BoardSection(title = "Identity")
@@ -157,10 +158,10 @@ fun ProfileScreen(
                         detail = "The group shown is your saved group. It may not match this intake. Your saved profile is unchanged.",
                         tone = BoardTone.Caution,
                     )
-                    BoardButton(
+                    BoardAction(
                         label = "Return to profile",
                         onClick = onReturnToProfile,
-                        primary = true,
+                        variant = BoardActionVariant.Primary,
                     )
                 }
                 BoardSection(title = "Available intakes", trailing = "${state.availableIntakes.size}")
@@ -200,6 +201,6 @@ private fun IntakeRow(intake: String, onLookup: (String) -> Unit) {
             color = palette.ink,
             modifier = Modifier.weight(1f),
         )
-        BoardButton(label = "View", onClick = { onLookup(intake) })
+        BoardAction(label = "View", onClick = { onLookup(intake) })
     }
 }

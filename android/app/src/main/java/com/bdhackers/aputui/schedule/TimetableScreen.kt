@@ -16,7 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.ui.theme.BoardBody
-import com.bdhackers.aputui.ui.theme.BoardButton
+import com.bdhackers.aputui.ui.theme.BoardAction
+import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardEmpty
 import com.bdhackers.aputui.ui.theme.BoardHeader
 import com.bdhackers.aputui.ui.theme.BoardNotice
@@ -79,12 +80,12 @@ fun TimetableScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            BoardButton(
+            BoardAction(
                 label = "Previous week",
                 onClick = onPreviousWeek,
                 modifier = Modifier.weight(1f),
             )
-            BoardButton(
+            BoardAction(
                 label = "Next week",
                 onClick = onNextWeek,
                 modifier = Modifier.weight(1f),
@@ -98,10 +99,11 @@ fun TimetableScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             state.days.forEach { day ->
-                BoardButton(
+                BoardAction(
                     label = dayLabel(day),
                     onClick = { onSelectDay(day) },
-                    primary = day == state.selectedDay,
+                    variant = BoardActionVariant.Filter,
+                    selected = day == state.selectedDay,
                 )
             }
         }

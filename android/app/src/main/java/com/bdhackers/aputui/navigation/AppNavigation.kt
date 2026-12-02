@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,7 +53,8 @@ import com.bdhackers.aputui.schedule.TimetableViewModel
 import com.bdhackers.aputui.today.TodayScreen
 import com.bdhackers.aputui.today.TodayViewModel
 import com.bdhackers.aputui.ui.theme.BoardBody
-import com.bdhackers.aputui.ui.theme.BoardButton
+import com.bdhackers.aputui.ui.theme.BoardAction
+import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardLabel
 import com.bdhackers.aputui.ui.theme.BoardMono
 import com.bdhackers.aputui.ui.theme.BoardNotice
@@ -190,7 +192,7 @@ private fun PrimaryNavigation(currentRoute: String?, navController: NavHostContr
             .fillMaxWidth()
             .background(palette.paper)
             .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         primaryDestinations.forEachIndexed { index, destination ->
             val selected = currentRoute == destination.route
@@ -218,6 +220,7 @@ private fun PrimaryNavigation(currentRoute: String?, navController: NavHostContr
                     style = BoardLabel,
                     color = if (selected) palette.ink else palette.muted,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Row(
                     modifier = Modifier
@@ -248,7 +251,7 @@ private fun OnboardingScreen(
             state.isLoading -> BoardNotice(message = "Loading your profile...")
             state.loadError != null -> {
                 BoardNotice(message = state.loadError, tone = BoardTone.Alert)
-                BoardButton(label = "Retry", onClick = onRetry)
+                BoardAction(label = "Retry", onClick = onRetry)
             }
             else -> OnboardingForm(state, onTpChange, onContinue)
         }
@@ -311,11 +314,12 @@ private fun OnboardingForm(
         state.syncError?.let { error ->
             BoardNotice(message = error, tone = BoardTone.Alert)
         }
-        BoardButton(
+        BoardAction(
             label = if (state.isSaving) "Syncing..." else "Continue",
             onClick = onContinue,
+            loading = state.isSaving,
             enabled = !state.isSaving,
-            primary = true,
+            variant = BoardActionVariant.Primary,
         )
     }
 }

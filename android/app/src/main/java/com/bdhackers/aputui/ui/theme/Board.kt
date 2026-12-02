@@ -1,9 +1,11 @@
 package com.bdhackers.aputui.ui.theme
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -25,6 +27,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -146,15 +150,11 @@ fun BoardHeader(
             Text(text = note, style = BoardLabel, color = palette.muted)
         }
         if (actionLabel != null && onAction != null) {
-            Text(
-                text = actionLabel,
-                style = BoardLabel,
-                color = if (actionEnabled) palette.signal else palette.muted,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable(enabled = actionEnabled, role = Role.Button, onClick = onAction)
-                    .padding(horizontal = 10.dp),
+            BoardAction(
+                label = actionLabel,
+                onClick = onAction,
+                variant = BoardActionVariant.Quiet,
+                enabled = actionEnabled,
             )
         }
     }
@@ -257,28 +257,59 @@ fun BoardPill(text: String, tone: BoardTone) {
     )
 }
 
+enum class BoardActionVariant { Primary, Quiet, Filter }
+
 @Composable
-fun BoardButton(
+fun BoardAction(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    variant: BoardActionVariant = BoardActionVariant.Quiet,
+    selected: Boolean = false,
     enabled: Boolean = true,
-    primary: Boolean = false,
+    loading: Boolean = false,
 ) {
     val palette = boardPalette()
-    val background = if (primary && enabled) palette.signal else palette.wash
-    val foreground = if (primary && enabled) palette.signalInk else palette.ink
-    Text(
-        text = label,
-        style = BoardLabel,
-        color = if (enabled) foreground else palette.muted,
+    val active = enabled && !loading
+    val filled = active && (
+        variant == BoardActionVariant.Primary ||
+            (variant == BoardActionVariant.Filter && selected)
+        )
+    val background = when {
+        !active -> palette.wash
+        filled -> palette.signal
+        variant == BoardActionVariant.Filter -> palette.wash
+        else -> palette.paper
+    }
+    val foreground = when {
+        !active -> palette.muted
+        filled -> palette.signalInk
+        variant == BoardActionVariant.Quiet -> palette.signal
+        else -> palette.ink
+    }
+    val outline = if (variant == BoardActionVariant.Quiet && active) palette.signal else Color.Transparent
+    Box(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(4.dp))
-            .background(if (enabled) background else palette.wash)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .background(background)
+            .border(1.dp, outline, RoundedCornerShape(4.dp))
+            .clickable(enabled = active, role = Role.Button, onClick = onClick)
+            .then(
+                if (loading || variant == BoardActionVariant.Filter) {
+                    Modifier.semantics {
+                        if (loading) stateDescription = "Busy"
+                        if (variant == BoardActionVariant.Filter) this.selected = selected
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 16.dp),
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = label, style = BoardLabel, color = foreground)
+    }
 }
 
 @Composable
