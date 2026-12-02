@@ -5,12 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
-import com.bdhackers.aputui.attendance.AttendanceRepository
 import com.bdhackers.aputui.attendance.AttendanceViewModel
-import com.bdhackers.aputui.attendance.SignRepository
-import com.bdhackers.aputui.auth.AuthApi
-import com.bdhackers.aputui.auth.AuthSession
-import com.bdhackers.aputui.auth.UrlConnectionTransport
 import com.bdhackers.aputui.navigation.AppNavigation
 import com.bdhackers.aputui.exams.ExamsViewModel
 import com.bdhackers.aputui.profile.ProfileQuickLookupViewModel
@@ -49,14 +44,10 @@ class MainActivity : ComponentActivity() {
             this,
             ProfileQuickLookupViewModel.factory(repository),
         )[ProfileQuickLookupViewModel::class.java]
-        val session = AuthSession()
-        val transport = UrlConnectionTransport()
-        val authApi = AuthApi(transport, session)
-        val attendanceRepository = AttendanceRepository(session, transport)
-        val signRepository = SignRepository(session, transport)
+        val app = application as ApuApplication
         val attendanceViewModel = ViewModelProvider(
             this,
-            AttendanceViewModel.factory(attendanceRepository, signRepository, session),
+            AttendanceViewModel.factory(app.attendanceRepository, app.signRepository, app.authSession),
         )[AttendanceViewModel::class.java]
         setContent {
             ApuCompanionTheme {
@@ -68,7 +59,7 @@ class MainActivity : ComponentActivity() {
                     roomsViewModel,
                     quickLookupViewModel,
                     attendanceViewModel,
-                    authApi,
+                    app.authApi,
                 )
             }
         }

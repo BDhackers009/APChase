@@ -56,8 +56,15 @@ class AttendanceViewModel(
     }
 
     fun onOtpChange(value: String) {
-        val digits = value.filter { it.isDigit() }.take(OTP_LENGTH)
-        _state.update { it.copy(otp = digits, signState = SignState.Idle) }
+        val slots = CharArray(OTP_LENGTH) { index ->
+            value.getOrNull(index)?.takeIf { it.isDigit() } ?: ' '
+        }
+        _state.update { it.copy(otp = String(slots), signState = SignState.Idle) }
+    }
+
+    fun signOut() {
+        session.clear()
+        _state.value = AttendanceUiState()
     }
 
     fun sign(otp: String) {

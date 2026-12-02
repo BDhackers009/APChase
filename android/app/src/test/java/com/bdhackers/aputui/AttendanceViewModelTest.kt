@@ -136,12 +136,16 @@ class AttendanceViewModelTest {
     }
 
     @Test
-    fun otpInputKeepsOnlyThreeDigitsAndClearsPriorSignState() = runTest {
+    fun otpSlotsKeepTheirPositionsWhenFilledOutOfOrder() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val viewModel = AttendanceViewModel(successSource, successSigner, signedInSession(), StandardTestDispatcher(testScheduler))
 
-        viewModel.onOtpChange("a1b2c3d4")
-        assertEquals("123", viewModel.state.value.otp)
+        viewModel.onOtpChange("  7")
+        assertEquals("  7", viewModel.state.value.otp)
+        viewModel.onOtpChange("1 7")
+        assertEquals("1 7", viewModel.state.value.otp)
+        viewModel.onOtpChange("1")
+        assertEquals("1  ", viewModel.state.value.otp)
         assertEquals(SignState.Idle, viewModel.state.value.signState)
     }
 

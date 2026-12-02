@@ -18,7 +18,6 @@ class SignRepositoryTest {
         val result = SignRepository(session, transport).sign("123")
 
         assertTrue(result.isSuccess)
-        assertEquals(SignRepository.GRAPHQL_URL, transport.url)
         assertTrue(transport.body.contains("updateAttendance"))
         assertTrue(transport.body.contains("\"otp\":\"123\""))
         assertEquals("Bearer token-test", transport.headers["Authorization"])

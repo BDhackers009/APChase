@@ -1,8 +1,8 @@
 package com.bdhackers.aputui.attendance
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,12 +13,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -47,6 +51,7 @@ import com.bdhackers.aputui.ui.theme.boardPalette
 fun AttendanceScreen(
     state: AttendanceUiState,
     onSignIn: () -> Unit,
+    onSignOut: () -> Unit,
     onOtpChange: (String) -> Unit,
     onSign: () -> Unit,
     onRefresh: () -> Unit,
@@ -76,6 +81,11 @@ fun AttendanceScreen(
 
         if (state.loading) {
             BoardProgress(description = "Refreshing attendance")
+            Text(
+                text = "Refreshing attendance...",
+                style = BoardBody,
+                color = boardPalette().muted,
+            )
         }
         if (state.stale || state.offline || state.error != null) {
             BoardNotice(
@@ -99,7 +109,7 @@ fun AttendanceScreen(
             style = BoardBody,
             color = palette.muted,
         )
-        OtpFields(otp = state.otp, onOtpChange = onOtpChange)
+        OtpFields(otp = state.otp, onOtpChange = onOtpChange, onSign = onSign)
 
         when (val sign = state.signState) {
             SignState.Success -> BoardNotice(
@@ -117,8 +127,13 @@ fun AttendanceScreen(
             label = if (state.signState is SignState.Submitting) "Signing..." else "Sign attendance",
             onClick = onSign,
             variant = BoardActionVariant.Primary,
-            enabled = state.otp.length == OTP_LENGTH && state.signState !is SignState.Submitting,
+            enabled = state.otp.length == OTP_LENGTH && state.otp.all { it.isDigit() } && state.signState !is SignState.Submitting,
             loading = state.signState is SignState.Submitting,
+        )
+        BoardAction(
+            label = "Sign out",
+            onClick = onSignOut,
+            variant = BoardActionVariant.Quiet,
         )
     }
 }
@@ -158,16 +173,18 @@ private fun SummaryContent(summary: AttendanceSummary) {
 private fun OtpFields(
     otp: String,
     onOtpChange: (String) -> Unit,
+    onSign: () -> Unit,
 ) {
     val palette = boardPalette()
-    val digits = List(OTP_LENGTH) { index -> otp.getOrNull(index)?.toString().orEmpty() }
+    val focusRequesters = remember { List(OTP_LENGTH) { FocusRequester() } }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        digits.forEachIndexed { index, digit ->
+        for (index in 0 until OTP_LENGTH) {
+            val digit = otp.getOrNull(index)?.takeIf { it != ' ' }?.toString().orEmpty()
             Box(
                 modifier = Modifier
                     .width(56.dp)
                     .heightIn(min = 48.dp)
-                    .border(1.dp, palette.rule, RoundedCornerShape(4.dp))
+                    .border(1.dp, palette.muted, RoundedCornerShape(4.dp))
                     .semantics { contentDescription = "OTP digit " + (index + 1) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -175,14 +192,20 @@ private fun OtpFields(
                     value = digit,
                     onValueChange = { raw ->
                         val typed = raw.filter { it.isDigit() }.takeLast(1)
-                        val next = digits.toMutableList()
-                        next[index] = typed
-                        onOtpChange(next.joinToString(""))
+                        val next = CharArray(OTP_LENGTH) { slot ->
+                            otp.getOrNull(slot)?.takeIf { it != ' ' } ?: ' '
+                        }
+                        if (typed.isEmpty()) next[index] = ' ' else next[index] = typed.first()
+                        onOtpChange(String(next))
                     },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
                         imeAction = if (index == OTP_LENGTH - 1) ImeAction.Done else ImeAction.Next,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusRequesters.getOrNull(index + 1)?.requestFocus() },
+                        onDone = { if (otp.length == OTP_LENGTH && otp.all { it.isDigit() }) onSign() },
                     ),
                     cursorBrush = SolidColor(palette.signal),
                     textStyle = TextStyle(
@@ -192,6 +215,7 @@ private fun OtpFields(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(focusRequesters[index])
                         .padding(horizontal = 10.dp),
                 )
             }
@@ -202,9 +226,9 @@ private fun OtpFields(
 private fun percentLabel(value: Int?): String = value?.let { it.toString() + "%" } ?: "—"
 
 private fun freshnessNote(state: AttendanceUiState): String = when {
-    !state.signedIn -> "Authenticated tier"
-    state.stale -> "Saved data"
+    !state.signedIn -> "Sign-in required"
     state.loading -> "Refreshing..."
+    state.stale || state.summary?.fromCache == true -> "Saved data"
     state.summary != null -> "Up to date"
     else -> "No attendance data yet"
 }

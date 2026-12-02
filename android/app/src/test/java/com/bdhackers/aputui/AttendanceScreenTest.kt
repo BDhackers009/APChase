@@ -41,6 +41,7 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
+                    onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
                     onRefresh = {},
@@ -63,6 +64,7 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
+                    onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
                     onRefresh = {},
@@ -84,6 +86,7 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState.copy(loading = true, summary = null, otp = "123"),
                     onSignIn = {},
+                    onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
                     onRefresh = {},
@@ -103,6 +106,7 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = current.value,
                     onSignIn = {},
+                    onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
                     onRefresh = {},
@@ -124,6 +128,7 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = AttendanceUiState(signedIn = false),
                     onSignIn = { signInCalls += 1 },
+                    onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
                     onRefresh = {},
@@ -145,6 +150,7 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
+                    onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
                     onRefresh = { refreshCalls += 1 },

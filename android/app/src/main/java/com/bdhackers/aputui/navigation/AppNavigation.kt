@@ -2,6 +2,7 @@ package com.bdhackers.aputui.navigation
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
@@ -34,9 +36,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -93,7 +96,7 @@ private val primaryDestinations = listOf(
     PrimaryDestination(Route.Exams, "Exams"),
     PrimaryDestination(Route.Rooms, "Rooms"),
     PrimaryDestination(Route.Profile, "Profile"),
-    PrimaryDestination(Route.Attendance, "Attend"),
+    PrimaryDestination(Route.Attendance, "Attendance"),
 )
 
 @Composable
@@ -109,7 +112,6 @@ fun AppNavigation(
 ) {
     val state by profileViewModel.state.collectAsStateWithLifecycle()
     val navController = rememberNavController()
-    val scope = rememberCoroutineScope()
     val currentEntry by navController.currentBackStackEntryAsState()
     val currentRoute = currentEntry?.destination?.route
     val showNavigation = state.hasProfile && currentRoute in primaryDestinations.map { it.route }
@@ -201,6 +203,7 @@ fun AppNavigation(
                 AttendanceScreen(
                     state = attendanceState,
                     onSignIn = { navController.navigate(Route.Auth) },
+                    onSignOut = attendanceViewModel::signOut,
                     onOtpChange = attendanceViewModel::onOtpChange,
                     onSign = { attendanceViewModel.sign(attendanceState.otp) },
                     onRefresh = attendanceViewModel::refresh,
@@ -208,9 +211,13 @@ fun AppNavigation(
             }
             composable(Route.Auth) {
                 var authError by remember { mutableStateOf<String?>(null) }
+                var isExchanging by remember { mutableStateOf(false) }
+                val authScope = rememberCoroutineScope()
                 AuthScreen(
                     onCode = { code ->
-                        scope.launch {
+                        if (isExchanging) return@AuthScreen
+                        isExchanging = true
+                        authScope.launch {
                             authError = null
                             val exchanged = runCatching {
                                 authApi.exchangeCode(code)
@@ -220,12 +227,15 @@ fun AppNavigation(
                                 attendanceViewModel.refresh()
                                 navController.popBackStack()
                             } else {
+                                attendanceViewModel.signOut()
                                 authError = "Sign-in failed. Please try again."
                             }
+                            isExchanging = false
                         }
                     },
-                    onCancel = { navController.popBackStack() },
+                    onCancel = { if (!isExchanging) navController.popBackStack() },
                     error = authError,
+                    busy = isExchanging,
                 )
             }
         }
@@ -239,8 +249,9 @@ private fun PrimaryNavigation(currentRoute: String?, navController: NavHostContr
         modifier = Modifier
             .fillMaxWidth()
             .background(palette.paper)
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 4.dp)
+            .navigationBarsPadding(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         primaryDestinations.forEachIndexed { index, destination ->
             val selected = currentRoute == destination.route
@@ -248,7 +259,7 @@ private fun PrimaryNavigation(currentRoute: String?, navController: NavHostContr
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 56.dp)
-                    .clickable(role = Role.Tab) {
+                    .selectable(selected = selected, role = Role.Tab) {
                         navController.navigate(destination.route) {
                             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                             launchSingleTop = true
@@ -265,7 +276,7 @@ private fun PrimaryNavigation(currentRoute: String?, navController: NavHostContr
                 )
                 Text(
                     text = destination.label,
-                    style = BoardLabel,
+                    style = BoardLabel.copy(fontSize = 11.sp),
                     color = if (selected) palette.ink else palette.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -370,14 +381,5 @@ private fun OnboardingForm(
             enabled = !state.isSaving,
             variant = BoardActionVariant.Primary,
         )
-    }
-}
-
-@Composable
-private fun ComingSoonScreen(title: String, description: String) {
-    val palette = boardPalette()
-    BoardScreen(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text(text = title, style = BoardTitle, color = palette.ink)
-        Text(text = description, style = BoardBody, color = palette.muted)
     }
 }

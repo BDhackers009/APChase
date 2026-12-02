@@ -30,16 +30,12 @@ data class AttendanceSummary(
     val semesters: List<SemesterSummary> = emptyList(),
     val overallPercent: Int? = null,
     val fromCache: Boolean = false,
-    val stale: Boolean = false,
-    val refreshedAt: String? = null,
 )
 
-/** Contract for the sign action. Implemented by SignRepository in Task 4. */
 fun interface AttendanceSigner {
     suspend fun sign(otp: String): Result<Unit>
 }
 
-/** Fakeable seam consumed by AttendanceViewModel. */
 interface AttendanceSource {
     fun cachedSummary(): AttendanceSummary?
     suspend fun refreshSummary(): AttendanceSummary
@@ -51,13 +47,13 @@ class AttendanceRepository(
 ) : AttendanceSource {
     private var cached: AttendanceSummary? = null
 
-    override fun cachedSummary(): AttendanceSummary? = cached?.copy(fromCache = true, stale = false)
+    override fun cachedSummary(): AttendanceSummary? = cached?.copy(fromCache = true)
 
     override suspend fun refreshSummary(): AttendanceSummary {
         val token = session.token
         if (token.isNullOrBlank()) throw IllegalStateException("Signed out")
         val headers = mapOf("Authorization" to "Bearer " + token)
-        val intake = latestIntake(transport.get(API_BASE + "/student/courses", headers))
+        val intake = firstIntake(transport.get(API_BASE + "/student/courses", headers))
         if (intake.isBlank()) throw IllegalStateException("No intake available for this account")
         val body = transport.get(API_BASE + "/student/attendance?intake=" + intake, headers)
         val summary = buildSummary(parseAttendance(body)).copy(fromCache = false)
@@ -68,7 +64,7 @@ class AttendanceRepository(
     companion object {
         const val API_BASE = "https://api.apiit.edu.my"
 
-        fun latestIntake(json: String): String {
+        fun firstIntake(json: String): String {
             val array = runCatching { JSONArray(json) }.getOrElse { return "" }
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: continue

@@ -2,6 +2,7 @@ package com.bdhackers.aputui.auth
 
 import android.content.Context
 import android.net.Uri
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -12,24 +13,39 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.bdhackers.aputui.ui.theme.BoardAction
 import com.bdhackers.aputui.ui.theme.BoardActionVariant
+import com.bdhackers.aputui.ui.theme.BoardBody
 import com.bdhackers.aputui.ui.theme.BoardNotice
+import com.bdhackers.aputui.ui.theme.BoardProgress
 import com.bdhackers.aputui.ui.theme.BoardTitle
 import com.bdhackers.aputui.ui.theme.BoardTone
 import com.bdhackers.aputui.ui.theme.boardPalette
 
-const val APU_LOGIN_URL =
-    "https://auth.apu.edu.my/login?endpoint=apchase&redirect_url=https://apspace.apu.edu.my&app_name=apspace"
+private sealed interface PageState {
+    object Loading : PageState
+    object Ready : PageState
+    data class Failed(val detail: String) : PageState
+}
 
-fun extractAuthCode(url: String): String? =
-    runCatching { Uri.parse(url).getQueryParameter("code") }
-        .getOrNull()
-        ?.takeIf { it.isNotBlank() }
+private val redirectHosts = setOf("apspace.apu.edu.my", "www.apspace.apu.edu.my")
+
+const val APU_LOGIN_URL =
+    "https://auth.apu.edu.my/login?endpoint=/attendance&redirect_url=https://apspace.apu.edu.my&app_name=apspace"
+
+fun extractAuthCode(url: String): String? {
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
+    if (uri.scheme != "https" || uri.host !in redirectHosts) return null
+    return uri.getQueryParameter("code")?.takeIf { it.isNotBlank() }
+}
 
 fun handleAuthRedirect(url: String, onCode: (String) -> Unit): Boolean {
     val code = extractAuthCode(url) ?: return false
@@ -43,8 +59,12 @@ fun AuthScreen(
     onCancel: () -> Unit,
     loginUrl: String = APU_LOGIN_URL,
     error: String? = null,
+    busy: Boolean = false,
 ) {
     val palette = boardPalette()
+    var pageState by remember { mutableStateOf<PageState>(PageState.Loading) }
+    val webView = remember { mutableStateOf<WebView?>(null) }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
@@ -56,9 +76,41 @@ fun AuthScreen(
                 color = palette.ink,
                 modifier = Modifier.weight(1f),
             )
-            BoardAction(label = "Cancel", onClick = onCancel, variant = BoardActionVariant.Quiet)
+            BoardAction(
+                label = "Cancel",
+                onClick = onCancel,
+                variant = BoardActionVariant.Quiet,
+                enabled = !busy,
+            )
+        }
+
+        if (busy) {
+            BoardProgress(description = "Signing you in")
+            Text(text = "Signing you in...", style = BoardBody, color = palette.muted)
+        }
+        when (val page = pageState) {
+            PageState.Loading -> {
+                BoardProgress(description = "Loading APU sign in")
+                Text(text = "Loading APU sign in...", style = BoardBody, color = palette.muted)
+            }
+            is PageState.Failed -> {
+                BoardNotice(
+                    message = "Couldn't load the APU sign-in page.",
+                    detail = page.detail,
+                    tone = BoardTone.Alert,
+                )
+                BoardAction(
+                    label = "Retry",
+                    onClick = {
+                        pageState = PageState.Loading
+                        webView.value?.reload()
+                    },
+                )
+            }
+            PageState.Ready -> Unit
         }
         error?.let { BoardNotice(message = it, tone = BoardTone.Alert) }
+
         AndroidView(
             modifier = Modifier.fillMaxWidth().weight(1f),
             factory = { context: Context ->
@@ -67,6 +119,24 @@ fun AuthScreen(
                     settings.domStorageEnabled = true
                     settings.javaScriptCanOpenWindowsAutomatically = false
                     webViewClient = object : WebViewClient() {
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                            pageState = PageState.Loading
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            if (pageState is PageState.Loading) pageState = PageState.Ready
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?,
+                        ) {
+                            if (request?.isForMainFrame == true) {
+                                pageState = PageState.Failed(error?.description?.toString().orEmpty())
+                            }
+                        }
+
                         override fun shouldOverrideUrlLoading(
                             view: WebView?,
                             request: WebResourceRequest?,
@@ -76,7 +146,7 @@ fun AuthScreen(
                         }
                     }
                     loadUrl(loginUrl)
-                }
+                }.also { webView.value = it }
             },
             update = {},
         )

@@ -1,5 +1,6 @@
 package com.bdhackers.aputui
 
+import android.net.Uri
 import com.bdhackers.aputui.auth.APU_LOGIN_URL
 import com.bdhackers.aputui.auth.extractAuthCode
 import com.bdhackers.aputui.auth.handleAuthRedirect
@@ -38,7 +39,16 @@ class AuthScreenTest {
 
     @Test
     fun loginUrlTargetsApuSsoWithObservedRedirect() {
-        assertTrue(APU_LOGIN_URL.contains("auth.apu.edu.my"))
-        assertTrue(APU_LOGIN_URL.contains("redirect_url=https://apspace.apu.edu.my"))
+        val uri = Uri.parse(APU_LOGIN_URL)
+        assertEquals("auth.apu.edu.my", uri.host)
+        assertEquals("https", uri.scheme)
+        assertEquals("apspace.apu.edu.my", uri.getQueryParameter("redirect_url")?.let { Uri.parse(it).host })
+        assertEquals("apspace", uri.getQueryParameter("app_name"))
+    }
+
+    @Test
+    fun codeFromAnUnrelatedHostIsNotAccepted() {
+        assertNull(extractAuthCode("https://evil.example/?code=stolen"))
+        assertNull(extractAuthCode("http://apspace.apu.edu.my/?code=stolen"))
     }
 }

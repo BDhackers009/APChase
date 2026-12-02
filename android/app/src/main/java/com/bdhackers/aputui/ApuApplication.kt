@@ -1,6 +1,12 @@
 package com.bdhackers.aputui
 
 import android.app.Application
+import com.bdhackers.aputui.attendance.AttendanceRepository
+import com.bdhackers.aputui.attendance.SignRepository
+import com.bdhackers.aputui.auth.AuthApi
+import com.bdhackers.aputui.auth.AuthSession
+import com.bdhackers.aputui.auth.HttpTransport
+import com.bdhackers.aputui.auth.UrlConnectionTransport
 import com.bdhackers.aputui.data.ApuRepository
 import com.bdhackers.aputui.data.RustApuRepository
 
@@ -13,6 +19,12 @@ class ApuApplication : Application() {
                 repositoryInstance = it
             }
         }
+
+    val authSession: AuthSession by lazy { AuthSession() }
+    val httpTransport: HttpTransport by lazy { UrlConnectionTransport() }
+    val authApi: AuthApi by lazy { AuthApi(httpTransport, authSession) }
+    val attendanceRepository: AttendanceRepository by lazy { AttendanceRepository(authSession, httpTransport) }
+    val signRepository: SignRepository by lazy { SignRepository(authSession, httpTransport) }
 
     override fun onTerminate() {
         synchronized(this) {
