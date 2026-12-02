@@ -9,6 +9,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -34,13 +39,17 @@ import com.bdhackers.aputui.ui.theme.BoardSection
 import com.bdhackers.aputui.ui.theme.BoardTone
 import com.bdhackers.aputui.ui.theme.BoardValue
 import com.bdhackers.aputui.ui.theme.boardPalette
+import java.time.Clock
 import java.time.Duration
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 private val ApuZone = ZoneOffset.ofHours(8)
+private val SystemClock: Clock = Clock.system(ApuZone)
 private val HeaderDateFormat = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
 private val ShortDateFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private val ClassDateFormat = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
@@ -69,8 +78,16 @@ private fun classPhase(
 fun TodayScreen(
     state: TodayUiState,
     onRefresh: () -> Unit,
-    now: OffsetDateTime = OffsetDateTime.now(ApuZone),
+    clock: Clock = SystemClock,
+    tickIntervalMs: Long = 30_000L,
 ) {
+    var currentNow by remember { mutableStateOf(OffsetDateTime.now(clock)) }
+    LaunchedEffect(clock, tickIntervalMs) {
+        while (isActive) {
+            delay(tickIntervalMs)
+            currentNow = OffsetDateTime.now(clock)
+        }
+    }
     BoardScreen(
         modifier = Modifier
             .fillMaxWidth()
@@ -78,7 +95,7 @@ fun TodayScreen(
     ) {
         BoardHeader(
             title = "Today",
-            note = now.format(HeaderDateFormat),
+            note = currentNow.format(HeaderDateFormat),
             actionLabel = "Refresh",
             onAction = onRefresh,
             actionEnabled = !state.loading,
@@ -110,14 +127,14 @@ fun TodayScreen(
                 state.nextClass?.let { nextClass ->
                     NextClassBlock(
                         nextClass = nextClass,
-                        now = now,
+                        now = currentNow,
                         freshness = state.timetableFreshness,
                     )
                 }
                 TodayClassesBlock(
                     classes = state.todayClasses,
                     freshness = state.timetableFreshness,
-                    now = now,
+                    now = currentNow,
                 )
                 ExamBlock(
                     exam = state.nextExam,

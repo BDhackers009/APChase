@@ -20,7 +20,11 @@ import com.bdhackers.aputui.today.TodayFreshness
 import com.bdhackers.aputui.today.TodayScreen
 import com.bdhackers.aputui.today.TodayUiState
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
+import java.time.Clock
+import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -40,7 +44,7 @@ class TodayScreenTest {
     fun nextClassShowsCountdownRoomAndTodaysRemainingClasses() {
         composeRule.setContent {
             ApuCompanionTheme {
-                TodayScreen(state = populatedState, onRefresh = {}, now = now)
+                TodayScreen(state = populatedState, onRefresh = {}, clock = fixedClock(now))
             }
         }
 
@@ -56,7 +60,7 @@ class TodayScreenTest {
     fun nextExamShowsDateTimeVenueAndUnknownExamCount() {
         composeRule.setContent {
             ApuCompanionTheme {
-                TodayScreen(state = populatedState, onRefresh = {}, now = now)
+                TodayScreen(state = populatedState, onRefresh = {}, clock = fixedClock(now))
             }
         }
 
@@ -78,7 +82,7 @@ class TodayScreenTest {
         )
         composeRule.setContent {
             ApuCompanionTheme {
-                TodayScreen(state = state, onRefresh = { refreshCalls += 1 }, now = now)
+                TodayScreen(state = state, onRefresh = { refreshCalls += 1 }, clock = fixedClock(now))
             }
         }
 
@@ -92,7 +96,7 @@ class TodayScreenTest {
     fun noClassesOrExamsShowsExplicitEmptyMessages() {
         composeRule.setContent {
             ApuCompanionTheme {
-                TodayScreen(state = emptyState, onRefresh = {}, now = now)
+                TodayScreen(state = emptyState, onRefresh = {}, clock = fixedClock(now))
             }
         }
 
@@ -105,7 +109,7 @@ class TodayScreenTest {
     fun loadingStateNamesWhatIsLoadingAndDisablesRefresh() {
         composeRule.setContent {
             ApuCompanionTheme {
-                TodayScreen(state = TodayUiState(), onRefresh = {}, now = now)
+                TodayScreen(state = TodayUiState(), onRefresh = {}, clock = fixedClock(now))
             }
         }
 
@@ -119,7 +123,7 @@ class TodayScreenTest {
         val state = populatedState.copy(todayClasses = listOf(nextClass))
         composeRule.setContent {
             ApuCompanionTheme {
-                TodayScreen(state = state, onRefresh = {}, now = runningNow)
+                TodayScreen(state = state, onRefresh = {}, clock = fixedClock(runningNow))
             }
         }
 
@@ -127,6 +131,31 @@ class TodayScreenTest {
         composeRule.onNodeWithText("12:00").assertIsDisplayed()
         composeRule.onAllNodesWithText("In progress").assertCountEquals(1)
         composeRule.onAllNodesWithText("in progress").assertCountEquals(1)
+    }
+
+    @Test
+    fun runningClassStopsShowingInProgressWhenTheClassEnds() {
+        val clock = MutableClock(Instant.parse("2026-11-25T03:30:00Z"))
+        val state = populatedState.copy(todayClasses = listOf(nextClass))
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = state,
+                    onRefresh = {},
+                    clock = clock,
+                    tickIntervalMs = 20L,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Class in progress").assertIsDisplayed()
+
+        clock.current = Instant.parse("2026-11-25T04:05:00Z")
+
+        composeRule.waitUntil(timeoutMillis = 2_000) {
+            runCatching { composeRule.onNodeWithText("Class finished").assertIsDisplayed() }.isSuccess
+        }
+        composeRule.onAllNodesWithText("In progress").assertCountEquals(0)
     }
 
     @Test
@@ -139,7 +168,7 @@ class TodayScreenTest {
         val state = populatedState.copy(nextClass = tomorrow, todayClasses = emptyList())
         composeRule.setContent {
             ApuCompanionTheme {
-                TodayScreen(state = state, onRefresh = {}, now = evening)
+                TodayScreen(state = state, onRefresh = {}, clock = fixedClock(evening))
             }
         }
 
@@ -160,7 +189,7 @@ class TodayScreenTest {
                 TodayScreen(
                     state = populatedState.copy(nextClass = tomorrow, todayClasses = emptyList()),
                     onRefresh = {},
-                    now = evening,
+                    clock = fixedClock(evening),
                 )
             }
         }
@@ -177,7 +206,7 @@ class TodayScreenTest {
                 TodayScreen(
                     state = populatedState.copy(todayClasses = emptyList()),
                     onRefresh = {},
-                    now = afternoon,
+                    clock = fixedClock(afternoon),
                 )
             }
         }
@@ -194,7 +223,7 @@ class TodayScreenTest {
                 LocalDensity provides Density(LocalDensity.current.density, 2f),
             ) {
                 ApuCompanionTheme {
-                    TodayScreen(state = populatedState, onRefresh = {}, now = now)
+                    TodayScreen(state = populatedState, onRefresh = {}, clock = fixedClock(now))
                 }
             }
         }
@@ -247,3 +276,16 @@ private val emptyState = TodayUiState(
     stale = false,
     loading = false,
 )
+
+private fun fixedClock(value: OffsetDateTime): Clock =
+    Clock.fixed(value.toInstant(), ZoneOffset.ofHours(8))
+
+private class MutableClock(initial: Instant) : Clock() {
+    var current: Instant = initial
+
+    override fun getZone(): ZoneId = ZoneOffset.UTC
+
+    override fun withZone(zone: ZoneId): Clock = this
+
+    override fun instant(): Instant = current
+}
