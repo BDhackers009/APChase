@@ -1,0 +1,212 @@
+package com.bdhackers.aputui.attendance
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.bdhackers.aputui.ui.theme.BoardAction
+import com.bdhackers.aputui.ui.theme.BoardActionVariant
+import com.bdhackers.aputui.ui.theme.BoardBody
+import com.bdhackers.aputui.ui.theme.BoardDisplay
+import com.bdhackers.aputui.ui.theme.BoardEmpty
+import com.bdhackers.aputui.ui.theme.BoardHeader
+import com.bdhackers.aputui.ui.theme.BoardLabel
+import com.bdhackers.aputui.ui.theme.BoardNotice
+import com.bdhackers.aputui.ui.theme.BoardProgress
+import com.bdhackers.aputui.ui.theme.BoardRow
+import com.bdhackers.aputui.ui.theme.BoardScreen
+import com.bdhackers.aputui.ui.theme.BoardSection
+import com.bdhackers.aputui.ui.theme.BoardTone
+import com.bdhackers.aputui.ui.theme.boardPalette
+
+@Composable
+fun AttendanceScreen(
+    state: AttendanceUiState,
+    onSignIn: () -> Unit,
+    onOtpChange: (String) -> Unit,
+    onSign: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    BoardScreen(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+    ) {
+        BoardHeader(
+            title = "Attendance",
+            note = freshnessNote(state),
+            actionLabel = "Refresh",
+            onAction = onRefresh,
+            actionEnabled = state.signedIn && !state.loading,
+        )
+
+        if (!state.signedIn) {
+            BoardNotice(message = "Sign in with your APU account to view attendance.")
+            BoardAction(
+                label = "Sign in with APU",
+                onClick = onSignIn,
+                variant = BoardActionVariant.Primary,
+            )
+            return@BoardScreen
+        }
+
+        if (state.loading) {
+            BoardProgress(description = "Refreshing attendance")
+        }
+        if (state.stale || state.offline || state.error != null) {
+            BoardNotice(
+                message = when {
+                    state.offline && state.summary != null -> "Offline. Showing saved data."
+                    state.error != null -> state.error.orEmpty()
+                    else -> "Showing saved data. Refresh to update."
+                },
+                detail = state.error,
+                tone = if (state.offline || state.error != null) BoardTone.Alert else BoardTone.Caution,
+            )
+        }
+
+        state.summary?.let { SummaryContent(it) }
+            ?: BoardEmpty("No attendance data yet. Refresh to load.")
+
+        BoardSection(title = "Sign attendance")
+        val palette = boardPalette()
+        Text(
+            text = "Enter the 3-digit code from your lecturer.",
+            style = BoardBody,
+            color = palette.muted,
+        )
+        OtpFields(otp = state.otp, onOtpChange = onOtpChange)
+
+        when (val sign = state.signState) {
+            SignState.Success -> BoardNotice(
+                message = "Attendance updated.",
+                tone = BoardTone.Signal,
+            )
+            is SignState.Error -> BoardNotice(
+                message = sign.message,
+                tone = BoardTone.Alert,
+            )
+            else -> Unit
+        }
+
+        BoardAction(
+            label = if (state.signState is SignState.Submitting) "Signing..." else "Sign attendance",
+            onClick = onSign,
+            variant = BoardActionVariant.Primary,
+            enabled = state.otp.length == OTP_LENGTH && state.signState !is SignState.Submitting,
+            loading = state.signState is SignState.Submitting,
+        )
+    }
+}
+
+@Composable
+private fun SummaryContent(summary: AttendanceSummary) {
+    val palette = boardPalette()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(text = percentLabel(summary.overallPercent), style = BoardDisplay, color = palette.signal)
+        Text(text = "Overall attendance", style = BoardLabel, color = palette.muted)
+    }
+    summary.semesters.forEach { semester ->
+        BoardSection(
+            title = "Semester " + semester.semester,
+            trailing = percentLabel(semester.percent),
+        )
+        if (semester.subjects.isEmpty()) {
+            BoardEmpty("No subjects in this semester.")
+        } else {
+            semester.subjects.forEach { subject ->
+                BoardRow(
+                    leading = subject.module,
+                    value = subject.subject,
+                    trailing = (subject.totalClasses - subject.absent).toString() + "/" +
+                        subject.totalClasses.toString() + " classes · " + percentLabel(subject.percent),
+                    mono = true,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OtpFields(
+    otp: String,
+    onOtpChange: (String) -> Unit,
+) {
+    val palette = boardPalette()
+    val digits = List(OTP_LENGTH) { index -> otp.getOrNull(index)?.toString().orEmpty() }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        digits.forEachIndexed { index, digit ->
+            Box(
+                modifier = Modifier
+                    .width(56.dp)
+                    .heightIn(min = 48.dp)
+                    .border(1.dp, palette.rule, RoundedCornerShape(4.dp))
+                    .semantics { contentDescription = "OTP digit " + (index + 1) },
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicTextField(
+                    value = digit,
+                    onValueChange = { raw ->
+                        val typed = raw.filter { it.isDigit() }.takeLast(1)
+                        val next = digits.toMutableList()
+                        next[index] = typed
+                        onOtpChange(next.joinToString(""))
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = if (index == OTP_LENGTH - 1) ImeAction.Done else ImeAction.Next,
+                    ),
+                    cursorBrush = SolidColor(palette.signal),
+                    textStyle = TextStyle(
+                        color = palette.ink,
+                        fontSize = 22.sp,
+                        textAlign = TextAlign.Center,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun percentLabel(value: Int?): String = value?.let { it.toString() + "%" } ?: "—"
+
+private fun freshnessNote(state: AttendanceUiState): String = when {
+    !state.signedIn -> "Authenticated tier"
+    state.stale -> "Saved data"
+    state.loading -> "Refreshing..."
+    state.summary != null -> "Up to date"
+    else -> "No attendance data yet"
+}
+
+private const val OTP_LENGTH = 3
