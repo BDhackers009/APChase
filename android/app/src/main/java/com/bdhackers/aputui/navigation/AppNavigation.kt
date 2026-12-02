@@ -93,7 +93,7 @@ private val primaryDestinations = listOf(
     PrimaryDestination(Route.Exams, "Exams"),
     PrimaryDestination(Route.Rooms, "Rooms"),
     PrimaryDestination(Route.Profile, "Profile"),
-    PrimaryDestination(Route.Attendance, "Attendance"),
+    PrimaryDestination(Route.Attendance, "Attend"),
 )
 
 @Composable
