@@ -48,7 +48,6 @@ interface AttendanceSource {
 class AttendanceRepository(
     private val session: AuthSession,
     private val transport: HttpTransport,
-    private val intakeProvider: () -> String = { "" },
 ) : AttendanceSource {
     private var cached: AttendanceSummary? = null
 
@@ -57,8 +56,9 @@ class AttendanceRepository(
     override suspend fun refreshSummary(): AttendanceSummary {
         val token = session.token
         if (token.isNullOrBlank()) throw IllegalStateException("Signed out")
-        val intake = intakeProvider().trim()
         val headers = mapOf("Authorization" to "Bearer " + token)
+        val intake = latestIntake(transport.get(API_BASE + "/student/courses", headers))
+        if (intake.isBlank()) throw IllegalStateException("No intake available for this account")
         val body = transport.get(API_BASE + "/student/attendance?intake=" + intake, headers)
         val summary = buildSummary(parseAttendance(body)).copy(fromCache = false)
         cached = summary
@@ -67,6 +67,16 @@ class AttendanceRepository(
 
     companion object {
         const val API_BASE = "https://api.apiit.edu.my"
+
+        fun latestIntake(json: String): String {
+            val array = runCatching { JSONArray(json) }.getOrElse { return "" }
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val code = item.optString("INTAKE_CODE", "")
+                if (code.isNotBlank()) return code
+            }
+            return ""
+        }
     }
 }
 

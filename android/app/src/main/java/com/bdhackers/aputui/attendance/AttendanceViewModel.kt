@@ -1,6 +1,9 @@
 package com.bdhackers.aputui.attendance
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewModelScope
 import com.bdhackers.aputui.auth.AuthSession
 import kotlinx.coroutines.CancellationException
@@ -136,5 +139,14 @@ class AttendanceViewModel(
 
         private fun isValidOtp(otp: String): Boolean =
             otp.length == OTP_LENGTH && otp.all { it.isDigit() }
+
+        fun factory(
+            source: AttendanceSource,
+            signer: AttendanceSigner,
+            session: AuthSession,
+            workDispatcher: CoroutineDispatcher = Dispatchers.Default,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer { AttendanceViewModel(source, signer, session, workDispatcher) }
+        }
     }
 }

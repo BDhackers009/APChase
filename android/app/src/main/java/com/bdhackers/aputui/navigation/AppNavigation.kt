@@ -21,7 +21,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
@@ -40,6 +44,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.launch
+import com.bdhackers.aputui.attendance.AttendanceScreen
+import com.bdhackers.aputui.attendance.AttendanceViewModel
+import com.bdhackers.aputui.auth.AuthApi
+import com.bdhackers.aputui.auth.AuthScreen
 import com.bdhackers.aputui.exams.ExamsScreen
 import com.bdhackers.aputui.exams.ExamsViewModel
 import com.bdhackers.aputui.profile.ProfileQuickLookupViewModel
@@ -71,6 +80,8 @@ private object Route {
     const val Exams = "exams"
     const val Rooms = "rooms"
     const val Profile = "profile"
+    const val Attendance = "attendance"
+    const val Auth = "auth"
     const val Onboarding = "onboarding"
 }
 
@@ -82,6 +93,7 @@ private val primaryDestinations = listOf(
     PrimaryDestination(Route.Exams, "Exams"),
     PrimaryDestination(Route.Rooms, "Rooms"),
     PrimaryDestination(Route.Profile, "Profile"),
+    PrimaryDestination(Route.Attendance, "Attendance"),
 )
 
 @Composable
@@ -92,9 +104,12 @@ fun AppNavigation(
     examsViewModel: ExamsViewModel,
     roomsViewModel: RoomsViewModel,
     quickLookupViewModel: ProfileQuickLookupViewModel,
+    attendanceViewModel: AttendanceViewModel,
+    authApi: AuthApi,
 ) {
     val state by profileViewModel.state.collectAsStateWithLifecycle()
     val navController = rememberNavController()
+    val scope = rememberCoroutineScope()
     val currentEntry by navController.currentBackStackEntryAsState()
     val currentRoute = currentEntry?.destination?.route
     val showNavigation = state.hasProfile && currentRoute in primaryDestinations.map { it.route }
@@ -179,6 +194,38 @@ fun AppNavigation(
                         profileViewModel.retryLoad()
                         quickLookupViewModel.load()
                     },
+                )
+            }
+            composable(Route.Attendance) {
+                val attendanceState by attendanceViewModel.state.collectAsStateWithLifecycle()
+                AttendanceScreen(
+                    state = attendanceState,
+                    onSignIn = { navController.navigate(Route.Auth) },
+                    onOtpChange = attendanceViewModel::onOtpChange,
+                    onSign = { attendanceViewModel.sign(attendanceState.otp) },
+                    onRefresh = attendanceViewModel::refresh,
+                )
+            }
+            composable(Route.Auth) {
+                var authError by remember { mutableStateOf<String?>(null) }
+                AuthScreen(
+                    onCode = { code ->
+                        scope.launch {
+                            authError = null
+                            val exchanged = runCatching {
+                                authApi.exchangeCode(code)
+                                authApi.fetchApiKey()
+                            }
+                            if (exchanged.isSuccess) {
+                                attendanceViewModel.refresh()
+                                navController.popBackStack()
+                            } else {
+                                authError = "Sign-in failed. Please try again."
+                            }
+                        }
+                    },
+                    onCancel = { navController.popBackStack() },
+                    error = authError,
                 )
             }
         }
