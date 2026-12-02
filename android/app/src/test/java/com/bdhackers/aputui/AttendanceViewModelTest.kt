@@ -1,0 +1,207 @@
+package com.bdhackers.aputui
+
+import com.bdhackers.aputui.attendance.AttendanceRecord
+import com.bdhackers.aputui.attendance.AttendanceSigner
+import com.bdhackers.aputui.attendance.AttendanceSource
+import com.bdhackers.aputui.attendance.AttendanceSummary
+import com.bdhackers.aputui.attendance.AttendanceViewModel
+import com.bdhackers.aputui.attendance.SignState
+import com.bdhackers.aputui.attendance.buildSummary
+import com.bdhackers.aputui.auth.AuthSession
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AttendanceViewModelTest {
+    @After
+    fun resetMainDispatcher() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun cachedSummaryIsShownBeforeTheRefreshFinishes() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val gate = CompletableDeferred<Unit>()
+        val source = FakeSource(cached = cachedSummary, gate = gate)
+        val viewModel = AttendanceViewModel(source, successSigner, signedInSession(), StandardTestDispatcher(testScheduler))
+
+        runCurrent()
+
+        val cached = viewModel.state.value
+        assertEquals(cachedSummary, cached.summary)
+        assertTrue(cached.summary!!.fromCache)
+        assertTrue(cached.loading)
+        assertTrue(cached.signedIn)
+        assertFalse(cached.stale)
+        assertNull(cached.error)
+        assertEquals(1, source.refreshCalls)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        val fresh = viewModel.state.value
+        assertEquals(freshSummary, fresh.summary)
+        assertFalse(fresh.loading)
+        assertFalse(fresh.summary!!.fromCache)
+    }
+
+    @Test
+    fun failedRefreshKeepsTheCacheAndMarksItStale() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = FakeSource(cached = cachedSummary, fail = true)
+        val viewModel = AttendanceViewModel(source, successSigner, signedInSession(), StandardTestDispatcher(testScheduler))
+
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(cachedSummary, state.summary)
+        assertTrue(state.stale)
+        assertTrue(state.offline)
+        assertFalse(state.loading)
+        assertEquals("Couldn't refresh. Showing saved data.", state.error)
+    }
+
+    @Test
+    fun zeroTotalClassesGivesNullPercentNotNaN() {
+        val summary = buildSummary(
+            listOf(
+                AttendanceRecord("1", "CODE0", "Zero class subject", 0, 0),
+                AttendanceRecord("2", "CODE1", "Another zero", 0, 0),
+            ),
+        )
+
+        assertNull(summary.overallPercent)
+        summary.semesters.forEach { semester ->
+            assertNull(semester.percent)
+            semester.subjects.forEach { subject -> assertNull(subject.percent) }
+        }
+    }
+
+    @Test
+    fun signSucceedsWhileTheSummaryRefreshFails() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = FakeSource(cached = cachedSummary, fail = true)
+        var signedOtp: String? = null
+        val signer = AttendanceSigner { otp ->
+            signedOtp = otp
+            Result.success(Unit)
+        }
+        val viewModel = AttendanceViewModel(source, signer, signedInSession(), StandardTestDispatcher(testScheduler))
+
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.stale)
+        assertTrue(viewModel.state.value.offline)
+
+        viewModel.sign("123")
+        advanceUntilIdle()
+
+        assertEquals("123", signedOtp)
+        assertTrue(viewModel.state.value.signState is SignState.Success)
+        assertTrue(viewModel.state.value.stale)
+    }
+
+    @Test
+    fun signRejectsAnEmptyOrNonThreeDigitOtp() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        var signCalls = 0
+        val signer = AttendanceSigner {
+            signCalls += 1
+            Result.success(Unit)
+        }
+        val viewModel = AttendanceViewModel(successSource, signer, signedInSession(), StandardTestDispatcher(testScheduler))
+
+        viewModel.sign("")
+        assertEquals(SignState.Error("Enter a 3-digit OTP."), viewModel.state.value.signState)
+        viewModel.sign("12")
+        assertEquals(SignState.Error("Enter a 3-digit OTP."), viewModel.state.value.signState)
+        viewModel.sign("1234")
+        assertEquals(SignState.Error("Enter a 3-digit OTP."), viewModel.state.value.signState)
+        viewModel.sign("12a")
+        assertEquals(SignState.Error("Enter a 3-digit OTP."), viewModel.state.value.signState)
+        assertEquals(0, signCalls)
+    }
+
+    @Test
+    fun otpInputKeepsOnlyThreeDigitsAndClearsPriorSignState() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = AttendanceViewModel(successSource, successSigner, signedInSession(), StandardTestDispatcher(testScheduler))
+
+        viewModel.onOtpChange("a1b2c3d4")
+        assertEquals("123", viewModel.state.value.otp)
+        assertEquals(SignState.Idle, viewModel.state.value.signState)
+    }
+
+    @Test
+    fun signedOutStateSkipsRepositoryAndReportsSignBlocked() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = FakeSource(cached = cachedSummary)
+        var signCalls = 0
+        val signer = AttendanceSigner {
+            signCalls += 1
+            Result.success(Unit)
+        }
+        val viewModel = AttendanceViewModel(source, signer, AuthSession(), StandardTestDispatcher(testScheduler))
+
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.signedIn)
+        assertNull(viewModel.state.value.summary)
+        assertEquals(0, source.refreshCalls)
+
+        viewModel.sign("123")
+        assertEquals(0, signCalls)
+        assertEquals(SignState.Error("Sign in to sign attendance."), viewModel.state.value.signState)
+    }
+}
+
+private fun signedInSession(): AuthSession = AuthSession().apply { signIn("token-test", "user-test") }
+
+private val successSigner = AttendanceSigner { Result.success(Unit) }
+
+private val cachedSummary = AttendanceSummary(
+    semesters = listOf(com.bdhackers.aputui.attendance.SemesterSummary("1", emptyList(), 80)),
+    overallPercent = 80,
+    fromCache = true,
+)
+
+private val freshSummary = AttendanceSummary(
+    semesters = listOf(com.bdhackers.aputui.attendance.SemesterSummary("1", emptyList(), 90)),
+    overallPercent = 90,
+)
+
+private val successSource = object : AttendanceSource {
+    override fun cachedSummary(): AttendanceSummary? = null
+    override suspend fun refreshSummary(): AttendanceSummary = freshSummary
+}
+
+private class FakeSource(
+    private val cached: AttendanceSummary?,
+    private val fresh: AttendanceSummary = freshSummary,
+    private val gate: CompletableDeferred<Unit>? = null,
+    private val fail: Boolean = false,
+) : AttendanceSource {
+    var refreshCalls = 0
+        private set
+
+    override fun cachedSummary(): AttendanceSummary? = cached
+
+    override suspend fun refreshSummary(): AttendanceSummary {
+        refreshCalls += 1
+        if (fail) throw IllegalStateException("network")
+        gate?.await()
+        return fresh
+    }
+}

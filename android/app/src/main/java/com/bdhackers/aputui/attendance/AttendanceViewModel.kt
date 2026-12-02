@@ -1,0 +1,140 @@
+package com.bdhackers.aputui.attendance
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.bdhackers.aputui.auth.AuthSession
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+sealed class SignState {
+    object Idle : SignState()
+    object Submitting : SignState()
+    object Success : SignState()
+    data class Error(val message: String) : SignState()
+}
+
+data class AttendanceUiState(
+    val signedIn: Boolean = false,
+    val summary: AttendanceSummary? = null,
+    val loading: Boolean = false,
+    val stale: Boolean = false,
+    val offline: Boolean = false,
+    val error: String? = null,
+    val otp: String = "",
+    val signState: SignState = SignState.Idle,
+)
+
+class AttendanceViewModel(
+    private val source: AttendanceSource,
+    private val signer: AttendanceSigner,
+    private val session: AuthSession,
+    private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) : ViewModel() {
+    private val _state = MutableStateFlow(AttendanceUiState())
+    val state: StateFlow<AttendanceUiState> = _state.asStateFlow()
+    private var loadJob: Job? = null
+    private var signJob: Job? = null
+
+    init {
+        load()
+    }
+
+    fun refresh() {
+        if (loadJob?.isActive == true) return
+        load()
+    }
+
+    fun onOtpChange(value: String) {
+        val digits = value.filter { it.isDigit() }.take(OTP_LENGTH)
+        _state.update { it.copy(otp = digits, signState = SignState.Idle) }
+    }
+
+    fun sign(otp: String) {
+        if (!isValidOtp(otp)) {
+            _state.update { it.copy(signState = SignState.Error("Enter a 3-digit OTP.")) }
+            return
+        }
+        if (!session.isSignedIn) {
+            _state.update { it.copy(signedIn = false, signState = SignState.Error("Sign in to sign attendance.")) }
+            return
+        }
+        if (signJob?.isActive == true) return
+        signJob = viewModelScope.launch {
+            _state.update { it.copy(signState = SignState.Submitting) }
+            val result = try {
+                withContext(workDispatcher) { signer.sign(otp) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                Result.failure(failure)
+            }
+            _state.update { current ->
+                current.copy(
+                    signState = result.fold(
+                        onSuccess = { SignState.Success },
+                        onFailure = { SignState.Error(it.message?.takeIf { text -> text.isNotBlank() } ?: "Couldn't sign attendance.") },
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun load() {
+        loadJob = viewModelScope.launch {
+            if (!session.isSignedIn) {
+                _state.update {
+                    it.copy(signedIn = false, loading = false, summary = null, stale = false, offline = false, error = null)
+                }
+                return@launch
+            }
+            _state.update { it.copy(signedIn = true, loading = true, error = null, offline = false) }
+
+            val cached = try {
+                withContext(workDispatcher) { source.cachedSummary() }
+            } catch (_: Exception) {
+                null
+            }
+            if (cached != null) {
+                _state.update { it.copy(summary = cached, stale = false) }
+            }
+
+            try {
+                val fresh = withContext(workDispatcher) { source.refreshSummary() }
+                _state.update {
+                    it.copy(summary = fresh, loading = false, stale = false, offline = false, error = null)
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                _state.update { current ->
+                    val hasData = current.summary != null
+                    current.copy(
+                        loading = false,
+                        stale = hasData,
+                        offline = true,
+                        error = if (hasData) {
+                            "Couldn't refresh. Showing saved data."
+                        } else {
+                            "Couldn't load attendance. Check your connection and try again."
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val OTP_LENGTH = 3
+
+        private fun isValidOtp(otp: String): Boolean =
+            otp.length == OTP_LENGTH && otp.all { it.isDigit() }
+    }
+}
