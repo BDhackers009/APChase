@@ -6,7 +6,9 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,7 +67,47 @@ fun AuthScreen(
     var pageState by remember { mutableStateOf<PageState>(PageState.Loading) }
     val webView = remember { mutableStateOf<WebView?>(null) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context: Context ->
+                WebView(context).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.javaScriptCanOpenWindowsAutomatically = false
+                    webViewClient = object : WebViewClient() {
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                            pageState = PageState.Loading
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            if (pageState is PageState.Loading) pageState = PageState.Ready
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?,
+                        ) {
+                            if (request?.isForMainFrame == true) {
+                                pageState = PageState.Failed(error?.description?.toString().orEmpty())
+                            }
+                        }
+
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): Boolean {
+                            val target = request?.url?.toString().orEmpty()
+                            return handleAuthRedirect(target, onCode)
+                        }
+                    }
+                    loadUrl(loginUrl)
+                }.also { webView.value = it }
+            },
+            update = {},
+        )
+        Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -111,44 +153,7 @@ fun AuthScreen(
         }
         error?.let { BoardNotice(message = it, tone = BoardTone.Alert) }
 
-        AndroidView(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            factory = { context: Context ->
-                WebView(context).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.javaScriptCanOpenWindowsAutomatically = false
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                            pageState = PageState.Loading
-                        }
-
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            if (pageState is PageState.Loading) pageState = PageState.Ready
-                        }
-
-                        override fun onReceivedError(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                            error: WebResourceError?,
-                        ) {
-                            if (request?.isForMainFrame == true) {
-                                pageState = PageState.Failed(error?.description?.toString().orEmpty())
-                            }
-                        }
-
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): Boolean {
-                            val target = request?.url?.toString().orEmpty()
-                            return handleAuthRedirect(target, onCode)
-                        }
-                    }
-                    loadUrl(loginUrl)
-                }.also { webView.value = it }
-            },
-            update = {},
-        )
+            Spacer(modifier = Modifier.weight(1f))
+        }
     }
 }

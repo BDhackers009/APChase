@@ -13,7 +13,7 @@ class AuthApiTest {
     @Test
     fun exchangeCodeStoresTokenAndUserId() = runTest {
         val transport = FakeTransport(
-            postResult = "{\"token\":{\"token\":\"bearer-one\"},\"user_id\":\"user-one\"}",
+            postResult = "{\"token\":\"bearer-one\",\"user_id\":\"user-one\"}",
         )
         val session = AuthSession()
 

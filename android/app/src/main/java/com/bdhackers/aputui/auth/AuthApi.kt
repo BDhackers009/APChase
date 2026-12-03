@@ -15,7 +15,7 @@ class AuthApi(
                 mapOf("Content-Type" to "application/json"),
             ),
         )
-        val token = response.getJSONObject("token").getString("token")
+        val token = response.getString("token")
         val userId = response.getString("user_id")
         session.signIn(token, userId)
     }
