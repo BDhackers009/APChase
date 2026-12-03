@@ -33,7 +33,7 @@ data class AttendanceSummary(
 )
 
 fun interface AttendanceSigner {
-    suspend fun sign(otp: String): Result<Unit>
+    suspend fun sign(otp: String): Result<SignResult>
 }
 
 interface AttendanceSource {

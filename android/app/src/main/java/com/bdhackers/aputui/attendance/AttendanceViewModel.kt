@@ -9,6 +9,7 @@ import com.bdhackers.aputui.auth.AuthSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,7 +21,7 @@ import kotlinx.coroutines.withContext
 sealed class SignState {
     object Idle : SignState()
     object Submitting : SignState()
-    object Success : SignState()
+    data class Success(val detail: SignResult? = null) : SignState()
     data class Error(val message: String) : SignState()
 }
 
@@ -33,6 +34,7 @@ data class AttendanceUiState(
     val error: String? = null,
     val otp: String = "",
     val signState: SignState = SignState.Idle,
+    val mockSign: Boolean = false,
 )
 
 class AttendanceViewModel(
@@ -45,6 +47,10 @@ class AttendanceViewModel(
     val state: StateFlow<AttendanceUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
     private var signJob: Job? = null
+    private val mockSigner = AttendanceSigner {
+        delay(MOCK_SIGN_DELAY_MS)
+        Result.success(SignResult())
+    }
 
     init {
         load()
@@ -54,6 +60,8 @@ class AttendanceViewModel(
         if (loadJob?.isActive == true) return
         load()
     }
+
+    fun hardRefresh() = refresh()
 
     fun onOtpChange(value: String) {
         val slots = CharArray(OTP_LENGTH) { index ->
@@ -65,6 +73,10 @@ class AttendanceViewModel(
     fun signOut() {
         session.clear()
         _state.value = AttendanceUiState()
+    }
+
+    fun setMockSign(enabled: Boolean) {
+        _state.update { it.copy(mockSign = enabled, signState = SignState.Idle, error = null) }
     }
 
     fun sign(otp: String) {
@@ -80,7 +92,9 @@ class AttendanceViewModel(
         signJob = viewModelScope.launch {
             _state.update { it.copy(signState = SignState.Submitting) }
             val result = try {
-                withContext(workDispatcher) { signer.sign(otp) }
+                withContext(workDispatcher) {
+                    if (_state.value.mockSign) mockSigner.sign(otp) else signer.sign(otp)
+                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (failure: Exception) {
@@ -89,7 +103,7 @@ class AttendanceViewModel(
             _state.update { current ->
                 current.copy(
                     signState = result.fold(
-                        onSuccess = { SignState.Success },
+                        onSuccess = { SignState.Success(it) },
                         onFailure = { SignState.Error(it.message?.takeIf { text -> text.isNotBlank() } ?: "Couldn't sign attendance.") },
                     ),
                 )
@@ -143,6 +157,7 @@ class AttendanceViewModel(
 
     companion object {
         private const val OTP_LENGTH = 3
+        private const val MOCK_SIGN_DELAY_MS = 700L
 
         private fun isValidOtp(otp: String): Boolean =
             otp.length == OTP_LENGTH && otp.all { it.isDigit() }

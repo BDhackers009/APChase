@@ -69,7 +69,7 @@ private fun signedInSession(): AuthSession = AuthSession().apply {
 }
 
 private class SignFakeTransport(
-    private val postResult: String = "{\"data\":{\"updateAttendance\":{\"id\":\"1\"}}}",
+    private val postResult: String = "{\"data\":{\"updateAttendance\":{\"id\":\"1\",\"attendance\":\"Y\",\"classcode\":\"CLASS-1\"}}}",
     private val fail: Boolean = false,
 ) : HttpTransport {
     var url: String = ""

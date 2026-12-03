@@ -63,6 +63,8 @@ class ExamsViewModel(
         load()
     }
 
+    fun hardRefresh() = refresh()
+
     fun selectFilter(filter: ExamGroupFilter) {
         _state.update { it.copy(filter = filter) }
     }

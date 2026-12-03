@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -16,14 +17,27 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -32,6 +46,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bdhackers.aputui.BuildConfig
 import com.bdhackers.aputui.ui.theme.BoardAction
 import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardBody
@@ -47,6 +62,7 @@ import com.bdhackers.aputui.ui.theme.BoardSection
 import com.bdhackers.aputui.ui.theme.BoardTone
 import com.bdhackers.aputui.ui.theme.boardPalette
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttendanceScreen(
     state: AttendanceUiState,
@@ -55,18 +71,24 @@ fun AttendanceScreen(
     onOtpChange: (String) -> Unit,
     onSign: () -> Unit,
     onRefresh: () -> Unit,
+    onToggleMock: (Boolean) -> Unit,
+    onHardRefresh: (() -> Unit)? = null,
 ) {
+    PullToRefreshBox(
+        isRefreshing = state.loading,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
     BoardScreen(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(rememberScrollState())
+            .imePadding(),
     ) {
         BoardHeader(
             title = "Attendance",
             note = freshnessNote(state),
-            actionLabel = "Refresh",
-            onAction = onRefresh,
-            actionEnabled = state.signedIn && !state.loading,
+            onHardRefresh = onHardRefresh,
         )
 
         if (!state.signedIn) {
@@ -79,12 +101,88 @@ fun AttendanceScreen(
             return@BoardScreen
         }
 
+        val palette = boardPalette()
+        var dialogMessage by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(state.signState) {
+            dialogMessage = when (val sign = state.signState) {
+                is SignState.Success -> {
+                    val detail = sign.detail
+                    val times = when {
+                        detail?.startTime != null && detail.endTime != null ->
+                            detail.startTime + " - " + detail.endTime
+                        else -> detail?.startTime ?: detail?.endTime
+                    }
+                    listOfNotNull(
+                        "Attendance updated.",
+                        detail?.classcode,
+                        detail?.date,
+                        times,
+                        detail?.classType,
+                    ).joinToString("\n")
+                }
+                is SignState.Error -> "Sign failed: " + sign.message
+                else -> null
+            }
+        }
+        dialogMessage?.let { message ->
+            AlertDialog(
+                onDismissRequest = { dialogMessage = null },
+                title = { Text(text = if (state.signState is SignState.Success) "Attendance updated" else "Sign failed") },
+                text = { Text(text = message) },
+                confirmButton = {
+                    TextButton(onClick = { dialogMessage = null }) { Text("OK") }
+                },
+            )
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(text = "Sign attendance", style = BoardLabel, color = palette.muted)
+            Text(
+                text = "Enter the 3-digit code from your lecturer.",
+                style = BoardBody,
+                color = palette.muted,
+            )
+            OtpFields(otp = state.otp, onOtpChange = onOtpChange, onSign = onSign)
+
+            when (val sign = state.signState) {
+                is SignState.Success -> Unit
+                is SignState.Error -> Unit
+                else -> Unit
+            }
+
+            BoardAction(
+                label = if (state.signState is SignState.Submitting) "Signing..." else "Sign attendance",
+                onClick = onSign,
+                variant = BoardActionVariant.Primary,
+                enabled = state.otp.length == OTP_LENGTH && state.otp.all { it.isDigit() } &&
+                    state.signState !is SignState.Submitting,
+                loading = state.signState is SignState.Submitting,
+            )
+
+            if (BuildConfig.DEBUG) {
+                BoardAction(
+                    label = if (state.mockSign) "Mock sign: ON" else "Mock sign: OFF",
+                    onClick = { onToggleMock(!state.mockSign) },
+                    variant = BoardActionVariant.Quiet,
+                )
+            }
+        }
+
+        BoardAction(
+            label = "Sign out",
+            onClick = onSignOut,
+            variant = BoardActionVariant.Quiet,
+        )
+
         if (state.loading) {
             BoardProgress(description = "Refreshing attendance")
             Text(
                 text = "Refreshing attendance...",
                 style = BoardBody,
-                color = boardPalette().muted,
+                color = palette.muted,
             )
         }
         if (state.stale || state.offline || state.error != null) {
@@ -101,40 +199,7 @@ fun AttendanceScreen(
 
         state.summary?.let { SummaryContent(it) }
             ?: BoardEmpty("No attendance data yet. Refresh to load.")
-
-        BoardSection(title = "Sign attendance")
-        val palette = boardPalette()
-        Text(
-            text = "Enter the 3-digit code from your lecturer.",
-            style = BoardBody,
-            color = palette.muted,
-        )
-        OtpFields(otp = state.otp, onOtpChange = onOtpChange, onSign = onSign)
-
-        when (val sign = state.signState) {
-            SignState.Success -> BoardNotice(
-                message = "Attendance updated.",
-                tone = BoardTone.Signal,
-            )
-            is SignState.Error -> BoardNotice(
-                message = sign.message,
-                tone = BoardTone.Alert,
-            )
-            else -> Unit
-        }
-
-        BoardAction(
-            label = if (state.signState is SignState.Submitting) "Signing..." else "Sign attendance",
-            onClick = onSign,
-            variant = BoardActionVariant.Primary,
-            enabled = state.otp.length == OTP_LENGTH && state.otp.all { it.isDigit() } && state.signState !is SignState.Submitting,
-            loading = state.signState is SignState.Submitting,
-        )
-        BoardAction(
-            label = "Sign out",
-            onClick = onSignOut,
-            variant = BoardActionVariant.Quiet,
-        )
+    }
     }
 }
 
@@ -197,6 +262,9 @@ private fun OtpFields(
                         }
                         if (typed.isEmpty()) next[index] = ' ' else next[index] = typed.first()
                         onOtpChange(String(next))
+                        if (typed.isNotEmpty() && index < OTP_LENGTH - 1) {
+                            focusRequesters[index + 1].requestFocus()
+                        }
                     },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
@@ -216,6 +284,23 @@ private fun OtpFields(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequesters[index])
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                event.key == Key.Backspace &&
+                                digit.isEmpty() &&
+                                index > 0
+                            ) {
+                                val next = CharArray(OTP_LENGTH) { slot ->
+                                    otp.getOrNull(slot)?.takeIf { it != ' ' } ?: ' '
+                                }
+                                next[index - 1] = ' '
+                                onOtpChange(String(next))
+                                focusRequesters[index - 1].requestFocus()
+                                true
+                            } else {
+                                false
+                            }
+                        }
                         .padding(horizontal = 10.dp),
                 )
             }

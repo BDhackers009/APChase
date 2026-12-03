@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -37,8 +39,10 @@ private val ApuZone = ZoneOffset.ofHours(8)
 private val WeekLabelFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 private val TodayFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimetableScreen(
+    onHardRefresh: (() -> Unit)? = null,
     state: TimetableUiState,
     onRefresh: () -> Unit,
     onPreviousWeek: () -> Unit,
@@ -46,13 +50,16 @@ fun TimetableScreen(
     onSelectDay: (String) -> Unit,
     now: OffsetDateTime = OffsetDateTime.now(ApuZone),
 ) {
+    PullToRefreshBox(
+        isRefreshing = state.loading,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
     BoardScreen(modifier = Modifier.fillMaxSize()) {
         BoardHeader(
             title = "Timetable",
             note = "Week of ${weekLabel(state.week)}",
-            actionLabel = "Refresh",
-            onAction = onRefresh,
-            actionEnabled = !state.loading,
+            onHardRefresh = onHardRefresh,
         )
 
         if (state.loading) {
@@ -126,6 +133,7 @@ fun TimetableScreen(
                 ClassRow(klass = klass)
             }
         }
+    }
     }
 }
 

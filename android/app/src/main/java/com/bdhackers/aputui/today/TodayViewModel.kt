@@ -71,6 +71,8 @@ class TodayViewModel(
         load()
     }
 
+    fun hardRefresh() = refresh()
+
     private fun load() {
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null) }

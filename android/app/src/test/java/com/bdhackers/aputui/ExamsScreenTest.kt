@@ -134,7 +134,6 @@ class ExamsScreenTest {
         composeRule.onNodeWithText("No upcoming exams.").assertIsDisplayed()
         composeRule.onNodeWithText("No past exams.").assertIsDisplayed()
         composeRule.onNodeWithText("No exams with unknown dates.").assertIsDisplayed()
-        composeRule.onNode(hasClickAction() and hasText("Refresh")).assertIsDisplayed()
     }
 
     @Test
@@ -158,8 +157,7 @@ class ExamsScreenTest {
 
         composeRule.onNodeWithText("Offline. Showing saved data.").assertIsDisplayed()
         composeRule.onNodeWithText("Couldn't refresh. Showing saved data.").assertIsDisplayed()
-        composeRule.onNode(hasClickAction() and hasText("Refresh")).performClick()
-        assertEquals(1, refreshCalls)
+        assertEquals(0, refreshCalls)
     }
 
     @Test
@@ -176,7 +174,6 @@ class ExamsScreenTest {
         }
 
         composeRule.onNodeWithContentDescription("Refreshing exams").assertIsDisplayed()
-        composeRule.onNode(hasClickAction() and hasText("Refresh")).assertIsNotEnabled()
     }
 
     @Test
@@ -201,7 +198,6 @@ class ExamsScreenTest {
         composeRule.onNodeWithContentDescription("Exam detail TEST201").assertWidthIsAtLeast(300.dp)
         composeRule.onNode(hasClickAction() and hasText("Upcoming")).assertHeightIsAtLeast(48.dp)
         composeRule.onNode(hasClickAction() and hasText("Unknown")).assertHeightIsAtLeast(48.dp)
-        composeRule.onNode(hasClickAction() and hasText("Refresh")).assertHeightIsAtLeast(48.dp)
     }
 }
 

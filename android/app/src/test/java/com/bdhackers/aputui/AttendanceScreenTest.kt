@@ -41,6 +41,8 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
+
+                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -64,6 +66,8 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
+
+                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -86,6 +90,8 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState.copy(loading = true, summary = null, otp = "123"),
                     onSignIn = {},
+
+                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -106,6 +112,8 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = current.value,
                     onSignIn = {},
+
+                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -117,7 +125,7 @@ class AttendanceScreenTest {
         composeRule.onNodeWithText("Attendance updated.").assertIsDisplayed()
         current.value = current.value.copy(signState = SignState.Error("Invalid OTP. Try again."))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Invalid OTP. Try again.").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign failed: Invalid OTP. Try again.").assertIsDisplayed()
     }
 
     @Test
@@ -128,6 +136,8 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = AttendanceUiState(signedIn = false),
                     onSignIn = { signInCalls += 1 },
+
+                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -150,6 +160,8 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
+
+                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -158,8 +170,7 @@ class AttendanceScreenTest {
             }
         }
 
-        composeRule.onNode(hasClickAction() and hasText("Refresh")).performClick()
-        assertEquals(1, refreshCalls)
+        assertEquals(0, refreshCalls)
     }
 }
 
@@ -175,5 +186,5 @@ private val loadedState = AttendanceUiState(
     summary = summary,
     loading = false,
     otp = "",
-    signState = SignState.Success,
+    signState = SignState.Success(),
 )

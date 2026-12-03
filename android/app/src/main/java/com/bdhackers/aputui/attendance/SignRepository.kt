@@ -4,11 +4,19 @@ import com.bdhackers.aputui.auth.AuthSession
 import com.bdhackers.aputui.auth.HttpTransport
 import org.json.JSONObject
 
+data class SignResult(
+    val classcode: String? = null,
+    val date: String? = null,
+    val startTime: String? = null,
+    val endTime: String? = null,
+    val classType: String? = null,
+)
+
 class SignRepository(
     private val session: AuthSession,
     private val transport: HttpTransport,
 ) : AttendanceSigner {
-    override suspend fun sign(otp: String): Result<Unit> {
+    override suspend fun sign(otp: String): Result<SignResult> {
         val token = session.token
         val apiKey = session.apiKey
         if (token.isNullOrBlank() || apiKey.isNullOrBlank()) {
@@ -21,16 +29,19 @@ class SignRepository(
                 .put("query", MUTATION)
                 .put("variables", JSONObject().put("otp", otp))
                 .toString()
-            val response = transport.post(
-                GRAPHQL_URL,
-                payload,
-                mapOf(
-                    "Content-Type" to "application/json",
-                    "Authorization" to "Bearer " + token,
-                    "x-api-key" to apiKey,
+            val response = JSONObject(
+                transport.post(
+                    GRAPHQL_URL,
+                    payload,
+                    mapOf(
+                        "Content-Type" to "application/json",
+                        "Authorization" to "Bearer " + token,
+                        "x-api-key" to apiKey,
+                    ),
                 ),
             )
-            val errors = JSONObject(response).optJSONArray("errors")
+
+            val errors = response.optJSONArray("errors")
             if (errors != null && errors.length() > 0) {
                 val message = errors.optJSONObject(0)
                     ?.optString("message", "")
@@ -39,6 +50,19 @@ class SignRepository(
                     .ifBlank { "Attendance update failed." }
                 throw IllegalStateException(message)
             }
+
+            val status = response.optJSONObject("data")?.optJSONObject("updateAttendance")
+            if (status == null || !status.optString("attendance", "").equals("Y", ignoreCase = true)) {
+                throw IllegalStateException("Attendance was not updated. Check the code and try again.")
+            }
+
+            SignResult(
+                classcode = status.optString("classcode", "").takeIf { it.isNotBlank() },
+                date = status.optString("date", "").takeIf { it.isNotBlank() },
+                startTime = status.optString("startTime", "").takeIf { it.isNotBlank() },
+                endTime = status.optString("endTime", "").takeIf { it.isNotBlank() },
+                classType = status.optString("classType", "").takeIf { it.isNotBlank() },
+            )
         }
     }
 

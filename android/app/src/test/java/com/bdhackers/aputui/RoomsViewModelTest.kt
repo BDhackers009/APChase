@@ -180,7 +180,7 @@ class RoomsViewModelTest {
     }
 
     @Test
-    fun manualRefreshAlwaysRequestsForcedCampusSchedule() = runTest {
+    fun manualRefreshUsesCachedCampusSchedule() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val repository = FakeRoomsRepository()
         val viewModel = RoomsViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
@@ -190,7 +190,7 @@ class RoomsViewModelTest {
         viewModel.refresh()
         advanceUntilIdle()
 
-        assertEquals(listOf(false, true, true), repository.campusRequests)
+        assertEquals(listOf(false, true, false, true), repository.campusRequests)
     }
 
     @Test

@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -35,20 +37,25 @@ import java.util.Locale
 private val ApuZone: ZoneOffset = ZoneOffset.ofHours(8)
 private val ScheduleFormat = DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.ENGLISH)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExamsScreen(
+    onHardRefresh: (() -> Unit)? = null,
     state: ExamsUiState,
     onRefresh: () -> Unit,
     onFilterSelected: (ExamGroupFilter) -> Unit,
     now: OffsetDateTime = OffsetDateTime.now(ApuZone),
 ) {
+    PullToRefreshBox(
+        isRefreshing = state.loading,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
     BoardScreen(modifier = Modifier.fillMaxSize()) {
         BoardHeader(
             title = "Exams",
             note = freshnessNote(state, now),
-            actionLabel = "Refresh",
-            onAction = onRefresh,
-            actionEnabled = !state.loading,
+            onHardRefresh = onHardRefresh,
         )
 
         FlowRow(
@@ -135,6 +142,7 @@ fun ExamsScreen(
                 }
             }
         }
+    }
     }
 }
 

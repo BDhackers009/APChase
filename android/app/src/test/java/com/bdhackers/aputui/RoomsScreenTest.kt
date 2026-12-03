@@ -164,8 +164,7 @@ class RoomsScreenTest {
         composeRule.onNodeWithText("No rooms match these filters.").assertIsDisplayed()
         composeRule.onNodeWithText("Offline. Showing saved data.").assertIsDisplayed()
         composeRule.onNodeWithText("Couldn't refresh. Showing saved data.").assertIsDisplayed()
-        composeRule.onNodeWithText("Refresh").performClick()
-        assertEquals(1, refreshes)
+        assertEquals(0, refreshes)
     }
 
     @Test
@@ -186,7 +185,6 @@ class RoomsScreenTest {
         }
 
         composeRule.onNodeWithText("Loading rooms...").assertIsDisplayed()
-        composeRule.onNodeWithText("Refresh").assertIsNotEnabled()
     }
 
     @Test

@@ -71,6 +71,8 @@ class TimetableViewModel(
         load(_state.value.week, isNavigation = false)
     }
 
+    fun hardRefresh() = refresh()
+
     fun previousWeek() = navigateWeeks(-1)
 
     fun nextWeek() = navigateWeeks(1)

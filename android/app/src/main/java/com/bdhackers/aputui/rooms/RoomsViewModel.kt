@@ -55,7 +55,7 @@ class RoomsViewModel(
 
     fun refresh() {
         if (loadJob?.isActive == true) return
-        load(forceRefresh = true)
+        load(forceRefresh = false)
     }
 
     fun onDayChange(value: String) = changeFilters { copy(day = value) }
@@ -79,6 +79,8 @@ class RoomsViewModel(
         filterJob?.cancel()
         filterJob = viewModelScope.launch { refreshRoomList() }
     }
+
+    fun hardRefresh() = load(forceRefresh = true)
 
     private fun load(forceRefresh: Boolean) {
         loadJob = viewModelScope.launch {

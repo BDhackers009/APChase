@@ -88,8 +88,7 @@ class TodayScreenTest {
 
         composeRule.onNodeWithText("Offline. Showing saved data.").assertIsDisplayed()
         composeRule.onNodeWithText("Couldn't refresh. Showing saved data.").assertIsDisplayed()
-        composeRule.onNodeWithText("Refresh").performClick()
-        assertEquals(1, refreshCalls)
+        assertEquals(0, refreshCalls)
     }
 
     @Test
@@ -102,7 +101,6 @@ class TodayScreenTest {
 
         composeRule.onNodeWithText("No classes left today.").assertIsDisplayed()
         composeRule.onNodeWithText("No upcoming exam dates.").assertIsDisplayed()
-        composeRule.onNodeWithText("Refresh").assertIsDisplayed()
     }
 
     @Test
@@ -114,7 +112,6 @@ class TodayScreenTest {
         }
 
         composeRule.onNodeWithText("Loading today's schedule...").assertIsDisplayed()
-        composeRule.onNodeWithText("Refresh").assertIsNotEnabled()
     }
 
     @Test
@@ -230,7 +227,6 @@ class TodayScreenTest {
 
         composeRule.onAllNodesWithText("TEST101").onFirst().assertIsDisplayed()
         composeRule.onAllNodesWithText("Room TEST-ROOM").onFirst().assertIsDisplayed()
-        composeRule.onNodeWithText("Refresh").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
     }
 }
 

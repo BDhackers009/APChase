@@ -15,7 +15,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,8 +72,10 @@ private val Durations = listOf(
     "rest_of_day" to "Rest of day",
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RoomsScreen(
+    onHardRefresh: (() -> Unit)? = null,
     state: RoomsUiState,
     onDayChange: (String) -> Unit,
     onBlockChange: (String) -> Unit,
@@ -81,6 +85,11 @@ fun RoomsScreen(
     onClearSelection: () -> Unit,
     onRefresh: () -> Unit,
 ) {
+    PullToRefreshBox(
+        isRefreshing = state.loading,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
     val palette = boardPalette()
     val selected = state.selectedRoom
     LazyColumn(modifier = Modifier.fillMaxSize().background(palette.paper)) {
@@ -90,9 +99,7 @@ fun RoomsScreen(
                 BoardHeader(
                     title = "Rooms",
                     note = "Campus availability · ${Days.firstOrNull { it.first == state.day }?.second ?: state.day}",
-                    actionLabel = "Refresh",
-                    onAction = onRefresh,
-                    actionEnabled = !state.loading,
+            onHardRefresh = onHardRefresh,
                 )
                 if (state.loading) {
                     BoardProgress(description = "Refreshing rooms")
@@ -162,6 +169,7 @@ fun RoomsScreen(
                 }
             }
         }
+    }
     }
 }
 

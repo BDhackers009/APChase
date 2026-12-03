@@ -156,13 +156,18 @@ fun AppNavigation(
             }
             composable(Route.Today) {
                 val todayState by todayViewModel.state.collectAsStateWithLifecycle()
-                TodayScreen(state = todayState, onRefresh = todayViewModel::refresh)
+                TodayScreen(
+                    state = todayState,
+                    onRefresh = todayViewModel::refresh,
+                    onHardRefresh = todayViewModel::hardRefresh,
+                )
             }
             composable(Route.Timetable) {
                 val timetableState by timetableViewModel.state.collectAsStateWithLifecycle()
                 TimetableScreen(
                     state = timetableState,
                     onRefresh = timetableViewModel::refresh,
+                    onHardRefresh = timetableViewModel::hardRefresh,
                     onPreviousWeek = timetableViewModel::previousWeek,
                     onNextWeek = timetableViewModel::nextWeek,
                     onSelectDay = timetableViewModel::selectDay,
@@ -173,6 +178,7 @@ fun AppNavigation(
                 ExamsScreen(
                     state = examsState,
                     onRefresh = examsViewModel::refresh,
+                    onHardRefresh = examsViewModel::hardRefresh,
                     onFilterSelected = examsViewModel::selectFilter,
                 )
             }
@@ -187,6 +193,7 @@ fun AppNavigation(
                     onSelectRoom = roomsViewModel::selectRoom,
                     onClearSelection = roomsViewModel::clearSelection,
                     onRefresh = roomsViewModel::refresh,
+                    onHardRefresh = roomsViewModel::hardRefresh,
                 )
             }
             composable(Route.Profile) {
@@ -211,7 +218,9 @@ fun AppNavigation(
                     onSignOut = attendanceViewModel::signOut,
                     onOtpChange = attendanceViewModel::onOtpChange,
                     onSign = { attendanceViewModel.sign(attendanceState.otp) },
+                    onToggleMock = attendanceViewModel::setMockSign,
                     onRefresh = attendanceViewModel::refresh,
+                    onHardRefresh = attendanceViewModel::hardRefresh,
                 )
             }
             composable(Route.Lookup) {

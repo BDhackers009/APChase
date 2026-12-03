@@ -98,7 +98,7 @@ class AttendanceViewModelTest {
         var signedOtp: String? = null
         val signer = AttendanceSigner { otp ->
             signedOtp = otp
-            Result.success(Unit)
+            Result.success(com.bdhackers.aputui.attendance.SignResult())
         }
         val viewModel = AttendanceViewModel(source, signer, signedInSession(), StandardTestDispatcher(testScheduler))
 
@@ -120,7 +120,7 @@ class AttendanceViewModelTest {
         var signCalls = 0
         val signer = AttendanceSigner {
             signCalls += 1
-            Result.success(Unit)
+            Result.success(com.bdhackers.aputui.attendance.SignResult())
         }
         val viewModel = AttendanceViewModel(successSource, signer, signedInSession(), StandardTestDispatcher(testScheduler))
 
@@ -150,13 +150,31 @@ class AttendanceViewModelTest {
     }
 
     @Test
+    fun mockSignSucceedsWithoutCallingTheRealSigner() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        var realSignCalls = 0
+        val signer = AttendanceSigner {
+            realSignCalls += 1
+            Result.failure(IllegalStateException("network"))
+        }
+        val viewModel = AttendanceViewModel(successSource, signer, signedInSession(), StandardTestDispatcher(testScheduler))
+
+        viewModel.setMockSign(true)
+        viewModel.sign("123")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.signState is SignState.Success)
+        assertEquals(0, realSignCalls)
+    }
+
+    @Test
     fun signedOutStateSkipsRepositoryAndReportsSignBlocked() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val source = FakeSource(cached = cachedSummary)
         var signCalls = 0
         val signer = AttendanceSigner {
             signCalls += 1
-            Result.success(Unit)
+            Result.success(com.bdhackers.aputui.attendance.SignResult())
         }
         val viewModel = AttendanceViewModel(source, signer, AuthSession(), StandardTestDispatcher(testScheduler))
 
@@ -173,7 +191,7 @@ class AttendanceViewModelTest {
 
 private fun signedInSession(): AuthSession = AuthSession().apply { signIn("token-test", "user-test") }
 
-private val successSigner = AttendanceSigner { Result.success(Unit) }
+private val successSigner = AttendanceSigner { Result.success(com.bdhackers.aputui.attendance.SignResult()) }
 
 private val cachedSummary = AttendanceSummary(
     semesters = listOf(com.bdhackers.aputui.attendance.SemesterSummary("1", emptyList(), 80.0)),

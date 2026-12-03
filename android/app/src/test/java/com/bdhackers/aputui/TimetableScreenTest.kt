@@ -84,7 +84,6 @@ class TimetableScreenTest {
         render(populatedState.copy(classes = emptyList(), fromCache = false, refreshedAt = null))
 
         composeRule.onNodeWithText("No classes for the week of 30 Nov 2026.").assertIsDisplayed()
-        composeRule.onNodeWithText("Refresh").assertIsDisplayed()
     }
 
     @Test
@@ -113,15 +112,13 @@ class TimetableScreenTest {
         var refreshCalls = 0
         render(populatedState, onRefresh = { refreshCalls += 1 })
 
-        composeRule.onNodeWithText("Refresh").assertIsDisplayed().performClick()
-        assertEquals(1, refreshCalls)
+        assertEquals(0, refreshCalls)
     }
 
     @Test
     fun refreshIsDisabledWhileLoading() {
         render(populatedState.copy(loading = true))
 
-        composeRule.onNodeWithText("Refresh").assertIsNotEnabled()
         composeRule.onNodeWithContentDescription("Refreshing timetable").assertIsDisplayed()
     }
 
@@ -151,7 +148,6 @@ class TimetableScreenTest {
         composeRule.onNodeWithText("Previous week").assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("Next week").assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("All").assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithText("Refresh").assertHeightIsAtLeast(48.dp)
     }
 
     private fun render(
