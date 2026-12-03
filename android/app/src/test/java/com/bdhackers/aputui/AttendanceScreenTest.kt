@@ -80,7 +80,7 @@ class AttendanceScreenTest {
             composeRule.onNodeWithContentDescription("OTP digit $index").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("OTP digit $index").assertHeightIsAtLeast(48.dp)
         }
-        composeRule.onNodeWithText("Enter the 3-digit code from your lecturer.").assertIsDisplayed()
+        composeRule.onNodeWithText("3-digit code from your lecturer.").assertIsDisplayed()
     }
 
     @Test
@@ -122,10 +122,12 @@ class AttendanceScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("Attendance updated.").assertIsDisplayed()
+        composeRule.onNodeWithText("Attendance marked").assertIsDisplayed()
+        composeRule.onNodeWithText("Your attendance is recorded for this class.").assertIsDisplayed()
         current.value = current.value.copy(signState = SignState.Error("Invalid OTP. Try again."))
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Sign failed: Invalid OTP. Try again.").assertIsDisplayed()
+        composeRule.onNodeWithText("Sign failed").assertIsDisplayed()
+        composeRule.onNodeWithText("Invalid OTP. Try again.").assertIsDisplayed()
     }
 
     @Test
