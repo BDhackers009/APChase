@@ -23,12 +23,12 @@ data class SubjectSummary(
 data class SemesterSummary(
     val semester: String,
     val subjects: List<SubjectSummary>,
-    val percent: Int?,
+    val percent: Double?,
 )
 
 data class AttendanceSummary(
     val semesters: List<SemesterSummary> = emptyList(),
-    val overallPercent: Int? = null,
+    val overallPercent: Double? = null,
     val fromCache: Boolean = false,
 )
 
@@ -86,7 +86,7 @@ fun parseAttendance(json: String): List<AttendanceRecord> {
             .firstOrNull { it.isNotBlank() }
             ?: "Unknown"
         var subject = ""
-        for (key in listOf("SUBJECT_NAME", "MODULE_NAME", "SUBJECT_DESCRIPTION", "DESCRIPTION", "COURSE_NAME")) {
+        for (key in listOf("MODULE_ATTENDANCE", "SUBJECT_NAME", "MODULE_NAME", "SUBJECT_DESCRIPTION", "DESCRIPTION", "COURSE_NAME")) {
             val value = item.optString(key, "")
             if (value.isNotBlank()) {
                 subject = value
@@ -119,16 +119,19 @@ fun buildSummary(records: List<AttendanceRecord>): AttendanceSummary {
                     percent = percent(subject.totalClasses - subject.absent, subject.totalClasses),
                 )
             },
-            percent = percent(total - absent, total),
+            percent = percentExact(total - absent, total),
         )
     }
     val total = records.sumOf { it.totalClasses }
     val absent = records.sumOf { it.absent }
     return AttendanceSummary(
         semesters = semesters,
-        overallPercent = percent(total - absent, total),
+        overallPercent = percentExact(total - absent, total),
     )
 }
 
 private fun percent(attended: Int, total: Int): Int? =
-    if (total <= 0) null else ((attended.toDouble() / total) * 100).toInt().coerceIn(0, 100)
+    percentExact(attended, total)?.let { kotlin.math.round(it).toInt() }
+
+private fun percentExact(attended: Int, total: Int): Double? =
+    if (total <= 0) null else ((attended.toDouble() / total) * 100).coerceIn(0.0, 100.0)

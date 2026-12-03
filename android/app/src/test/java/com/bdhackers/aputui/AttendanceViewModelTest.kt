@@ -176,14 +176,14 @@ private fun signedInSession(): AuthSession = AuthSession().apply { signIn("token
 private val successSigner = AttendanceSigner { Result.success(Unit) }
 
 private val cachedSummary = AttendanceSummary(
-    semesters = listOf(com.bdhackers.aputui.attendance.SemesterSummary("1", emptyList(), 80)),
-    overallPercent = 80,
+    semesters = listOf(com.bdhackers.aputui.attendance.SemesterSummary("1", emptyList(), 80.0)),
+    overallPercent = 80.0,
     fromCache = true,
 )
 
 private val freshSummary = AttendanceSummary(
-    semesters = listOf(com.bdhackers.aputui.attendance.SemesterSummary("1", emptyList(), 90)),
-    overallPercent = 90,
+    semesters = listOf(com.bdhackers.aputui.attendance.SemesterSummary("1", emptyList(), 90.0)),
+    overallPercent = 90.0,
 )
 
 private val successSource = object : AttendanceSource {

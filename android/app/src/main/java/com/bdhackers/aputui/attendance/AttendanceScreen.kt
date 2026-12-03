@@ -145,13 +145,13 @@ private fun SummaryContent(summary: AttendanceSummary) {
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(text = percentLabel(summary.overallPercent), style = BoardDisplay, color = palette.signal)
+        Text(text = percentExactLabel(summary.overallPercent), style = BoardDisplay, color = palette.signal)
         Text(text = "Overall attendance", style = BoardLabel, color = palette.muted)
     }
     summary.semesters.forEach { semester ->
         BoardSection(
             title = "Semester " + semester.semester,
-            trailing = percentLabel(semester.percent),
+            trailing = percentExactLabel(semester.percent),
         )
         if (semester.subjects.isEmpty()) {
             BoardEmpty("No subjects in this semester.")
@@ -224,6 +224,9 @@ private fun OtpFields(
 }
 
 private fun percentLabel(value: Int?): String = value?.let { it.toString() + "%" } ?: "—"
+
+private fun percentExactLabel(value: Double?): String =
+    value?.let { String.format(java.util.Locale.ENGLISH, "%.1f%%", it) } ?: "—"
 
 private fun freshnessNote(state: AttendanceUiState): String = when {
     !state.signedIn -> "Sign-in required"

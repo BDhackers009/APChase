@@ -49,12 +49,12 @@ class AttendanceScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("90%").assertIsDisplayed()
+        composeRule.onNodeWithText("90.0%").assertIsDisplayed()
         composeRule.onNodeWithText("Overall attendance").assertIsDisplayed()
         composeRule.onNodeWithText("Semester 1").assertIsDisplayed()
         composeRule.onNodeWithText("TEST101").assertIsDisplayed()
         composeRule.onNodeWithText("Synthetic attendance subject").assertIsDisplayed()
-        composeRule.onAllNodesWithText("80%").onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("80.0%").onFirst().assertIsDisplayed()
     }
 
     @Test
@@ -168,7 +168,7 @@ private val summary = buildSummary(
         AttendanceRecord("1", "TEST101", "Synthetic attendance subject", 10, 2),
         AttendanceRecord("2", "TEST201", "Second semester subject", 5, 0),
     ),
-).copy(overallPercent = 90)
+).copy(overallPercent = 90.0)
 
 private val loadedState = AttendanceUiState(
     signedIn = true,
