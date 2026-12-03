@@ -1,5 +1,6 @@
 package com.bdhackers.aputui.profile
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.engine.Exam
@@ -36,6 +38,7 @@ import com.bdhackers.aputui.ui.theme.BoardLabel
 import com.bdhackers.aputui.ui.theme.BoardMono
 import com.bdhackers.aputui.ui.theme.BoardNotice
 import com.bdhackers.aputui.ui.theme.BoardProgress
+import com.bdhackers.aputui.ui.theme.BoardRule
 import com.bdhackers.aputui.ui.theme.BoardRow
 import com.bdhackers.aputui.ui.theme.BoardRule
 import com.bdhackers.aputui.ui.theme.BoardScreen
@@ -128,7 +131,7 @@ private fun LookupForm(
                 .semantics { contentDescription = "TP number or intake code" },
         )
         Row(
-            modifier = Modifier.fillMaxWidth().height(1.dp),
+            modifier = Modifier.fillMaxWidth().height(1.dp).background(palette.rule),
         ) {}
     }
     state.error?.let { BoardNotice(message = it, tone = BoardTone.Alert) }
@@ -145,17 +148,24 @@ private fun LookupForm(
     )
 
     if (state.savedIntakes.isNotEmpty()) {
-        BoardSection(title = "Saved intakes", trailing = state.savedIntakes.size.toString())
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
+            Text(
+                text = "Saved intakes (" + state.savedIntakes.size + ")",
+                style = BoardLabel,
+                color = palette.muted,
+                modifier = Modifier.semantics { heading() },
+            )
             BoardAction(
                 label = "Clear",
                 onClick = onClearSavedIntakes,
                 variant = BoardActionVariant.Quiet,
             )
         }
+        BoardRule()
         state.savedIntakes.forEach { entry ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -198,8 +208,8 @@ private fun LookupResult(
 
     if (identity.group.isBlank()) {
         BoardNotice(
-            message = "Intake-code lookup shows exams only.",
-            detail = "Enter a TP number to see its timetable as well.",
+            message = "Group is unknown for this intake.",
+            detail = "Classes are matched by intake code only.",
             tone = BoardTone.Caution,
         )
     }
@@ -273,10 +283,6 @@ private fun TimetableResult(
     onSelectDay: (String) -> Unit,
 ) {
     BoardSection(title = "Timetable", trailing = state.week.ifBlank { null })
-    if (state.identity?.group.isNullOrBlank()) {
-        BoardEmpty("No group available for this lookup.")
-        return
-    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,

@@ -1,6 +1,7 @@
 package com.bdhackers.aputui
 
 import com.bdhackers.aputui.data.ApuRepository
+import com.bdhackers.aputui.engine.CampusClass
 import com.bdhackers.aputui.engine.CampusSnapshot
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.DailySnapshot
@@ -74,7 +75,7 @@ class QuickLookupViewModelTest {
     }
 
     @Test
-    fun intakeCodeLookupSkipsProfileAndShowsExamsOnly() = runTest {
+    fun intakeCodeLookupSkipsProfileAndShowsTimetableAndExams() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val repository = StudentLookupFakeRepository()
         val viewModel = QuickLookupViewModel(
@@ -92,10 +93,11 @@ class QuickLookupViewModelTest {
         assertNull(state.identity?.tp)
         assertEquals("UCFF2511CT", state.identity?.intake)
         assertEquals("", state.identity?.group)
-        assertTrue(state.classes.isEmpty())
-        assertEquals(LookupSection.Exams, state.section)
+        assertEquals(listOf(mappedCampusClass), state.classes)
+        assertEquals(LookupSection.Timetable, state.section)
         assertTrue(repository.profileQueries.isEmpty())
         assertEquals(listOf("UCFF2511CT"), repository.examQueries)
+        assertEquals(1, repository.campusCalls)
         assertEquals(0, repository.saveConfigCalls)
     }
 
@@ -190,6 +192,26 @@ class QuickLookupViewModelTest {
     }
 
     @Test
+    fun campusTimesAreNormalisedToTwentyFourHour() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = StudentLookupFakeRepository(
+            campusClasses = listOf(campusClass.copy(timeFrom = "09:00 AM", timeTo = "11:00 AM")),
+        )
+        val viewModel = QuickLookupViewModel(
+            repository = repository,
+            clock = fixedClock,
+            store = FakeSavedLookupStore(),
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        viewModel.onQueryChange("ucff2511ct")
+        viewModel.lookup()
+        advanceUntilIdle()
+
+        assertEquals("09:00 - 11:00", viewModel.state.value.classes.first().time)
+    }
+
+    @Test
     fun savedIntakesAreLoadedAndCanBeRemoved() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val store = FakeSavedLookupStore(listOf(SavedIntake("UCFF2511CT", null), SavedIntake("TP050223", null)))
@@ -252,6 +274,32 @@ private val scienceClass = TimetableClass(
     weekday = "WED",
 )
 
+private val campusClass = CampusClass(
+    intake = "ucff2511ct",
+    modid = "CAMPUS101",
+    moduleName = "Synthetic campus class",
+    day = "MONDAY",
+    location = "MAIN CAMPUS",
+    room = "A-01-01",
+    lecturer = "TEST LECTURER",
+    timeFrom = "09:00",
+    timeTo = "11:00",
+    timeFromIso = null,
+    timeToIso = null,
+)
+
+private val otherCampusClass = campusClass.copy(intake = "OTHER-INTAKE", modid = "OTHER999")
+
+private val mappedCampusClass = TimetableClass(
+    date = "",
+    time = "09:00 - 11:00",
+    room = "A-01-01",
+    loc = "MAIN CAMPUS",
+    module = "CAMPUS101",
+    lecturer = "TEST LECTURER",
+    weekday = "MON",
+)
+
 private val upcomingExam = Exam(
     endDate = null,
     since = "2026-12-10T09:00:00+08:00",
@@ -282,11 +330,14 @@ private class FakeSavedLookupStore(initial: List<SavedIntake> = emptyList()) : S
 
 private class StudentLookupFakeRepository(
     private val failProfile: Boolean = false,
+    private val campusClasses: List<CampusClass> = listOf(campusClass, otherCampusClass),
 ) : ApuRepository {
     val profileQueries = mutableListOf<String>()
     val timetableQueries = mutableListOf<Pair<String, String>>()
     val examQueries = mutableListOf<String>()
     var saveConfigCalls = 0
+        private set
+    var campusCalls = 0
         private set
 
     override suspend fun loadConfig(): EngineConfig = error("not used")
@@ -325,7 +376,16 @@ private class StudentLookupFakeRepository(
         )
     }
 
-    override suspend fun campusSchedule(forceRefresh: Boolean): CampusSnapshot = error("not used")
+    override suspend fun campusSchedule(forceRefresh: Boolean): CampusSnapshot {
+        campusCalls += 1
+        return CampusSnapshot(
+            classes = campusClasses,
+            etag = null,
+            lastModified = null,
+            fromCache = false,
+            cacheError = null,
+        )
+    }
 
     override suspend fun roomAvailabilities(
         day: String,

@@ -6,14 +6,17 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.bdhackers.aputui.data.ApuRepository
+import com.bdhackers.aputui.engine.CampusClass
 import com.bdhackers.aputui.engine.Exam
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.schedule.ALL_DAYS
 import java.time.Clock
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -220,30 +223,59 @@ class QuickLookupViewModel(
 
     private suspend fun loadData(identity: QuickLookupIdentity, week: String) {
         _state.update { it.copy(loadingData = true, dataError = null, week = week, selectedDay = ALL_DAYS) }
-        val timetable = if (identity.group.isBlank()) {
-            null
+        val timetableClasses = if (identity.group.isNotBlank()) {
+            capture { repository.refreshTimetable(identity.intake, identity.group, week) }
+                .getOrNull()?.classes
         } else {
-            capture { repository.refreshTimetable(identity.intake, identity.group, week) }.getOrNull()
+            capture { repository.campusSchedule(forceRefresh = false) }
+                .getOrNull()?.classes
+                ?.filter { it.intake.equals(identity.intake, ignoreCase = true) }
+                ?.map { it.toTimetableClass() }
         }
         val examSnapshot = capture { repository.refreshExams(identity.intake) }.getOrNull()
         val groups = partition(examSnapshot?.exams.orEmpty(), clock.instant().atOffset(ApuZone))
         _state.update { current ->
             current.copy(
                 loadingData = false,
-                classes = timetable?.classes.orEmpty(),
+                classes = timetableClasses.orEmpty(),
                 upcomingExams = groups.upcoming,
                 pastExams = groups.past,
                 unknownExams = groups.unknown,
                 dataError = when {
-                    timetable == null && examSnapshot == null -> "Couldn't load timetable or exams for this intake."
-                    timetable == null && identity.group.isNotBlank() -> "Couldn't load the timetable. Exams are shown."
+                    timetableClasses == null && examSnapshot == null -> "Couldn't load timetable or exams for this intake."
+                    timetableClasses == null -> "Couldn't load the timetable. Exams are shown."
                     examSnapshot == null -> "Couldn't load exams. The timetable is shown."
                     else -> null
                 },
-                section = if (timetable != null) LookupSection.Timetable else LookupSection.Exams,
+                section = if (timetableClasses != null) LookupSection.Timetable else LookupSection.Exams,
             )
         }
     }
+
+    private fun campusTime(value: String?): String {
+        if (value.isNullOrBlank()) return ""
+        val trimmed = value.trim()
+        val twelveHour = runCatching {
+            LocalTime.parse(trimmed, DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
+        }.getOrNull()
+        if (twelveHour != null) return twelveHour.format(TIME_FORMAT)
+        return runCatching {
+            LocalTime.parse(trimmed, DateTimeFormatter.ofPattern("HH:mm")).format(TIME_FORMAT)
+        }.getOrElse { trimmed }
+    }
+
+    private fun CampusClass.toTimetableClass(): TimetableClass = TimetableClass(
+        date = "",
+        time = listOfNotNull(campusTime(timeFrom), campusTime(timeTo))
+            .filter { it.isNotBlank() }
+            .joinToString(" - ")
+            .ifBlank { "Time unavailable" },
+        room = room.orEmpty(),
+        loc = location.orEmpty(),
+        module = modid.orEmpty(),
+        lecturer = lecturer.orEmpty(),
+        weekday = day.orEmpty().trim().uppercase().take(DAY_LABEL_LENGTH),
+    )
 
     private fun partition(
         exams: List<Exam>,
@@ -285,6 +317,8 @@ class QuickLookupViewModel(
     companion object {
         private val ApuZone: ZoneOffset = ZoneOffset.ofHours(8)
         private val WEEK_FORMAT = DateTimeFormatter.ISO_LOCAL_DATE
+        private const val DAY_LABEL_LENGTH = 3
+        private val TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm")
 
         fun factory(
             repository: ApuRepository,

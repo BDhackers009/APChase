@@ -62,7 +62,7 @@ class QuickLookupScreenTest {
         composeRule.onNodeWithText("Look up any student by TP number, or enter an intake code to see its exams.").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("TP number or intake code").assertIsDisplayed()
         composeRule.onNode(hasClickAction() and hasText("Look up")).assertIsDisplayed()
-        composeRule.onNodeWithText("Saved intakes").assertIsDisplayed()
+        composeRule.onNodeWithText("Saved intakes (1)").assertIsDisplayed()
         composeRule.onNode(hasClickAction() and hasText("UCFF2511CT / G1")).performClick()
         assertEquals(1, uses)
     }
