@@ -24,7 +24,7 @@ Tapping a room in the Timetable should show that room's class schedule for the d
 2. Navigate to Rooms with the room as query. Less new UI, but shows availability rather than a day's class list and leaves the timetable.
 3. New Rust engine method for room-by-day classes. Needs binding regeneration and a native rebuild; disproportionate.
 
-The human partner chose 1. REA could not confirm the exact APSpace screen because the recovered source was deleted from Temp; the design follows the human's description.
+The human partner chose 1. REA later recovered the exact APSpace behaviour from the currently served public bundles: the room is a routerLink to the SAME Timetable route with a room matrix parameter; the page filters the shared weektimetable client-side by ROOM, hides intake/week selectors, and inserts FREE gaps for the day. That differs from this design's sheet; the human partner is being asked whether to mirror APSpace exactly or keep the sheet.
 
 ## Decisions
 - Add a pure `roomSchedule(classes, room, day)` filter over CampusClass, matching room case-insensitively and trimming whitespace; day uses the tapped class weekday when the timetable filter is All, otherwise the selected day.
