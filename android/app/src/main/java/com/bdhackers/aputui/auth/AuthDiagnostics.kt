@@ -9,15 +9,19 @@ enum class AuthStep(val label: String) {
 /** A sign-in failure that knows which step failed, never carrying a code, token or response body. */
 class AuthException(val step: AuthStep, val detail: String?) : Exception(step.label)
 
-fun describeAuthFailure(step: AuthStep, detail: String?): String {
-    val suffix = detail?.takeIf { it.isNotBlank() }?.let { " (" + it + ")" }.orEmpty()
-    return "Sign-in failed at " + step.label + suffix + ". Try again."
+/**
+ * One plain sentence per step. Status codes, exception class names and WebView error
+ * strings stay on the exception as [AuthException.detail] and are never rendered.
+ */
+fun describeAuthFailure(step: AuthStep): String = when (step) {
+    AuthStep.PageLoad -> "Could not load the sign-in page. Check your connection and try again."
+    AuthStep.TokenExchange -> "APU did not accept the sign-in. Try again."
+    AuthStep.ApiKey -> "Cannot reach APU. Try again."
 }
 
 private val HTTP_STATUS = Regex("^HTTP \\d{3}$")
-private const val PAGE_ERROR_ALLOWED = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-"
-private const val PAGE_ERROR_LIMIT = 80
 
+/** Best-effort diagnostic detail for the exception; never shown to the student. */
 fun safeFailureDetail(failure: Throwable): String? {
     val message = failure.message?.trim()
     if (message != null && HTTP_STATUS.matches(message)) return message
@@ -25,15 +29,4 @@ fun safeFailureDetail(failure: Throwable): String? {
 }
 
 fun authFailureText(failure: Throwable): String =
-    if (failure is AuthException) {
-        describeAuthFailure(failure.step, failure.detail)
-    } else {
-        describeAuthFailure(AuthStep.TokenExchange, safeFailureDetail(failure))
-    }
-
-/** Page errors come from the loaded page, so only a short identifier-shaped fragment is shown. */
-fun safePageError(detail: String?): String? =
-    detail
-        ?.filter { it in PAGE_ERROR_ALLOWED }
-        ?.take(PAGE_ERROR_LIMIT)
-        ?.takeIf { it.isNotBlank() }
+    describeAuthFailure(if (failure is AuthException) failure.step else AuthStep.TokenExchange)

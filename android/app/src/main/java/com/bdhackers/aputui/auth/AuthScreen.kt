@@ -1,11 +1,14 @@
 package com.bdhackers.aputui.auth
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.io.ByteArrayInputStream
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -35,7 +38,7 @@ import com.bdhackers.aputui.ui.theme.boardPalette
 private sealed interface PageState {
     object Loading : PageState
     object Ready : PageState
-    data class Failed(val detail: String) : PageState
+    object Failed : PageState
 }
 
 private val redirectHosts = setOf("apspace.apu.edu.my", "www.apspace.apu.edu.my")
@@ -47,6 +50,12 @@ fun isAllowedAuthUrl(url: String): Boolean {
     val host = uri.host ?: return false
     return uri.scheme == "https" && (host == APU_DOMAIN || host.endsWith("." + APU_DOMAIN))
 }
+
+/**
+ * Pages, redirects and subresources all pass this gate. A null url is left alone:
+ * it only occurs when the platform cannot report one, and there is nothing to load.
+ */
+fun shouldBlockAuthUrl(url: String?): Boolean = url != null && !isAllowedAuthUrl(url)
 
 const val APU_LOGIN_URL =
     "https://auth.apu.edu.my/login?endpoint=/attendance&redirect_url=https://apspace.apu.edu.my&app_name=apspace"
@@ -84,8 +93,13 @@ fun AuthScreen(
                     settings.domStorageEnabled = true
                     settings.javaScriptCanOpenWindowsAutomatically = false
                     webViewClient = object : WebViewClient() {
-                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                            pageState = PageState.Loading
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                            if (shouldBlockAuthUrl(url)) {
+                                view?.stopLoading()
+                                pageState = PageState.Failed
+                            } else {
+                                pageState = PageState.Loading
+                            }
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
@@ -98,7 +112,7 @@ fun AuthScreen(
                             error: WebResourceError?,
                         ) {
                             if (request?.isForMainFrame == true) {
-                                pageState = PageState.Failed(error?.description?.toString().orEmpty())
+                                pageState = PageState.Failed
                             }
                         }
 
@@ -107,8 +121,21 @@ fun AuthScreen(
                             request: WebResourceRequest?,
                         ): Boolean {
                             val target = request?.url?.toString().orEmpty()
-                            if (!isAllowedAuthUrl(target)) return true
+                            if (shouldBlockAuthUrl(target)) return true
                             return handleAuthRedirect(target, onCode)
+                        }
+
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): WebResourceResponse? {
+                            val target = request?.url?.toString()
+                            if (!shouldBlockAuthUrl(target)) return null
+                            return WebResourceResponse(
+                                "text/plain",
+                                "utf-8",
+                                ByteArrayInputStream(ByteArray(0)),
+                            )
                         }
                     }
                     loadUrl(loginUrl)
@@ -139,14 +166,14 @@ fun AuthScreen(
             BoardProgress(description = "Signing you in")
             Text(text = "Signing you in...", style = BoardBody, color = palette.muted)
         }
-        when (val page = pageState) {
+        when (pageState) {
             PageState.Loading -> {
                 BoardProgress(description = "Loading APU sign in")
                 Text(text = "Loading APU sign in...", style = BoardBody, color = palette.muted)
             }
-            is PageState.Failed -> {
+            PageState.Failed -> {
                 BoardNotice(
-                    message = describeAuthFailure(AuthStep.PageLoad, safePageError(page.detail)),
+                    message = describeAuthFailure(AuthStep.PageLoad),
                     tone = BoardTone.Alert,
                 )
                 BoardAction(

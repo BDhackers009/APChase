@@ -79,7 +79,7 @@ class ProfileScreenTest {
     }
 
     @Test
-    fun switchStudentCallsBack() {
+    fun switchStudentAsksBeforeClearingEverything() {
         var switches = 0
         composeRule.setContent {
             ApuCompanionTheme {
@@ -95,7 +95,52 @@ class ProfileScreenTest {
 
         composeRule.onNodeWithText("Switch student").performClick()
 
+        assertEquals(0, switches)
+        composeRule.onNodeWithText(SWITCH_EXPLANATION).assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Switch student").performClick()
+
         assertEquals(1, switches)
+    }
+
+    @Test
+    fun cancelKeepsTheStudentSignedIn() {
+        var switches = 0
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = { switches += 1 },
+                    onRetry = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Switch student").performClick()
+        composeRule.onNodeWithText("Cancel").performClick()
+
+        assertEquals(0, switches)
+        composeRule.onAllNodesWithText(SWITCH_EXPLANATION).assertCountEquals(0)
+    }
+
+    @Test
+    fun aFailedSwitchErrorIsShown() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile.copy(syncError = "Couldn't switch student. Try again."),
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Couldn't switch student. Try again.").assertIsDisplayed()
     }
 
     @Test
@@ -144,6 +189,9 @@ class ProfileScreenTest {
         composeRule.onNodeWithText("Switch student").assertHeightIsAtLeast(48.dp)
     }
 }
+
+private const val SWITCH_EXPLANATION =
+    "Switching clears your saved TP, intake and group, the APU sign-in and the saved attendance on this device."
 
 private val savedProfile = ProfileUiState(
     isLoading = false,

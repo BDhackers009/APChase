@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -19,6 +20,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.attendance.AttendanceRecord
@@ -32,6 +37,7 @@ import com.bdhackers.aputui.attendance.SignState
 import com.bdhackers.aputui.attendance.buildSummary
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,6 +73,56 @@ class AttendanceScreenTest {
         composeRule.onNodeWithText("TEST101").assertIsDisplayed()
         composeRule.onNodeWithText("Synthetic attendance subject").assertIsDisplayed()
         composeRule.onAllNodesWithText("80.0%").onFirst().assertIsDisplayed()
+    }
+
+    @Test
+    fun subjectNamesAreBodyTextWhileModuleCodesStayMono() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AttendanceScreen(
+                    state = loadedState,
+                    onSignIn = {},
+                    onToggleMock = {},
+                    onSignOut = {},
+                    onOtpChange = {},
+                    onSign = {},
+                    onRefresh = {},
+                )
+            }
+        }
+
+        val subjectStyles = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText("Synthetic attendance subject")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(subjectStyles) }
+        assertNotEquals(FontFamily.Monospace, subjectStyles.first().layoutInput.style.fontFamily)
+
+        val moduleStyles = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText("TEST101")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(moduleStyles) }
+        assertEquals(FontFamily.Monospace, moduleStyles.first().layoutInput.style.fontFamily)
+    }
+
+    @Test
+    fun otpBoxesAcceptTapsAcrossTheirWholeTarget() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AttendanceScreen(
+                    state = loadedState,
+                    onSignIn = {},
+                    onToggleMock = {},
+                    onSignOut = {},
+                    onOtpChange = {},
+                    onSign = {},
+                    onRefresh = {},
+                )
+            }
+        }
+
+        for (index in 1..3) {
+            composeRule.onNodeWithContentDescription("OTP digit $index")
+                .assert(hasClickAction())
+                .assertHeightIsAtLeast(48.dp)
+        }
     }
 
     @Test
@@ -233,6 +289,32 @@ class AttendanceScreenTest {
     }
 
     @Test
+    fun inlineFeedbackRemainsAfterTheDialogIsDismissed() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AttendanceScreen(
+                    state = loadedState.copy(
+                        signState = SignState.Success(realSignResult),
+                        summary = signSummary,
+                        otp = "123",
+                    ),
+                    onSignIn = {},
+                    onToggleMock = {},
+                    onSignOut = {},
+                    onOtpChange = {},
+                    onSign = {},
+                    onRefresh = {},
+                )
+            }
+        }
+
+        composeRule.onNode(hasClickAction() and hasText("Done")).performClick()
+
+        composeRule.onNodeWithText("Attendance marked").assertIsNotDisplayed()
+        composeRule.onNodeWithText("Attendance marked for this class.").assertIsDisplayed()
+    }
+
+    @Test
     fun signedOutStateOffersSignInInsteadOfSummary() {
         var signInCalls = 0
         composeRule.setContent {
@@ -280,24 +362,27 @@ class AttendanceScreenTest {
     }
 
     @Test
-    fun refreshIsAvailableWhileSignedIn() {
-        var refreshCalls = 0
+    fun theRefreshMenuFiresTheHardRefreshCallback() {
+        var hardRefreshes = 0
         composeRule.setContent {
             ApuCompanionTheme {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
-
                     onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
-                    onRefresh = { refreshCalls += 1 },
+                    onRefresh = {},
+                    onHardRefresh = { hardRefreshes += 1 },
                 )
             }
         }
 
-        assertEquals(0, refreshCalls)
+        composeRule.onNodeWithContentDescription("More options").performClick()
+        composeRule.onNodeWithText("Hard refresh").performClick()
+
+        assertEquals(1, hardRefreshes)
     }
 }
 

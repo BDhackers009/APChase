@@ -74,6 +74,25 @@ class RoomsViewModelTest {
     }
 
     @Test
+    fun resetForgetsThePreviousStudentsRooms() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = RoomsViewModel(
+            FakeRoomsRepository(),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.rooms.isNotEmpty())
+        viewModel.selectRoom(viewModel.state.value.rooms.first())
+
+        viewModel.reset()
+
+        assertTrue(viewModel.state.value.rooms.isEmpty())
+        assertNull(viewModel.state.value.selectedRoom)
+        assertFalse(viewModel.state.value.loading)
+    }
+
+    @Test
     fun filterChangesAreSentToRepositoryAndUnknownStatusIsNeverRelabelledFree() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val repository = FakeRoomsRepository(availabilities = roomsWithUnknown)

@@ -82,6 +82,14 @@ class RoomsViewModel(
 
     fun hardRefresh() = load(forceRefresh = true)
 
+    /** Drops the previous student's rooms and the campus snapshot they came from. */
+    fun reset() {
+        loadJob?.cancel()
+        filterJob?.cancel()
+        campus = null
+        _state.value = RoomsUiState(day = today(), loading = false)
+    }
+
     private fun load(forceRefresh: Boolean) {
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null, offline = false) }

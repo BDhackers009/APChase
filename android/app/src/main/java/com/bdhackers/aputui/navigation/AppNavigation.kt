@@ -1,5 +1,6 @@
 package com.bdhackers.aputui.navigation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
@@ -37,7 +38,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -118,6 +119,12 @@ fun AppNavigation(
     val currentEntry by navController.currentBackStackEntryAsState()
     val currentRoute = currentEntry?.destination?.route
     val showNavigation = state.hasProfile && currentRoute in primaryDestinations.map { it.route }
+    // Lives at the top of the graph so a switch survives leaving the Profile destination.
+    val switchScope = rememberCoroutineScope()
+    var isSwitching by remember { mutableStateOf(false) }
+
+    // Back during a switch could clear the profile without sign-out or navigation.
+    BackHandler(enabled = isSwitching) {}
 
     LaunchedEffect(state.hasProfile, currentRoute) {
         if (state.hasProfile && currentRoute == Route.Onboarding) {
@@ -134,6 +141,7 @@ fun AppNavigation(
             todayViewModel.refresh()
             timetableViewModel.refresh()
             examsViewModel.refresh()
+            roomsViewModel.refresh()
         }
     }
 
@@ -201,7 +209,6 @@ fun AppNavigation(
                 )
             }
             composable(Route.Profile) {
-                val switchScope = rememberCoroutineScope()
                 ProfileScreen(
                     state = state,
                     onLookupIntake = { intake ->
@@ -210,17 +217,25 @@ fun AppNavigation(
                     },
                     onQuickLookup = { navController.navigate(Route.Lookup) },
                     onSwitchStudent = {
-                        switchScope.launch {
-                            if (profileViewModel.switchStudent()) {
-                                // Clears the APU session, the WebView jar and every cached tab.
-                                attendanceViewModel.signOut()
-                                todayViewModel.reset()
-                                timetableViewModel.reset()
-                                examsViewModel.reset()
-                                navController.navigate(Route.Onboarding) {
-                                    popUpTo(navController.graph.id) { inclusive = true }
-                                    launchSingleTop = true
+                        if (!isSwitching) {
+                            isSwitching = true
+                            switchScope.launch {
+                                val switched = profileViewModel.switchStudent()
+                                if (switched) {
+                                    // Clears the lookup preview, the APU session, the WebView
+                                    // jar and every cached tab before returning to onboarding.
+                                    studentLookupViewModel.clear()
+                                    attendanceViewModel.signOut()
+                                    todayViewModel.reset()
+                                    timetableViewModel.reset()
+                                    examsViewModel.reset()
+                                    roomsViewModel.reset()
+                                    navController.navigate(Route.Onboarding) {
+                                        popUpTo(navController.graph.id) { inclusive = true }
+                                        launchSingleTop = true
+                                    }
                                 }
+                                isSwitching = false
                             }
                         }
                     },
@@ -331,8 +346,8 @@ private fun PrimaryNavigation(currentRoute: String?, navController: NavHostContr
                     text = destination.label,
                     style = BoardLabel.copy(fontSize = 11.sp),
                     color = if (selected) palette.ink else palette.muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
                 )
                 Row(
                     modifier = Modifier

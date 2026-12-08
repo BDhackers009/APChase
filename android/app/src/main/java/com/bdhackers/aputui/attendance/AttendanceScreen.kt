@@ -2,6 +2,7 @@ package com.bdhackers.aputui.attendance
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -55,9 +56,9 @@ import com.bdhackers.aputui.ui.theme.BoardDisplay
 import com.bdhackers.aputui.ui.theme.BoardEmpty
 import com.bdhackers.aputui.ui.theme.BoardHeader
 import com.bdhackers.aputui.ui.theme.BoardLabel
+import com.bdhackers.aputui.ui.theme.BoardMono
 import com.bdhackers.aputui.ui.theme.BoardNotice
 import com.bdhackers.aputui.ui.theme.BoardProgress
-import com.bdhackers.aputui.ui.theme.BoardRow
 import com.bdhackers.aputui.ui.theme.BoardRule
 import com.bdhackers.aputui.ui.theme.BoardScreen
 import com.bdhackers.aputui.ui.theme.BoardSection
@@ -148,12 +149,6 @@ fun AttendanceScreen(
             )
             OtpFields(otp = state.otp, onOtpChange = onOtpChange, onSign = onSign)
 
-            when (val sign = state.signState) {
-                is SignState.Success -> Unit
-                is SignState.Error -> Unit
-                else -> Unit
-            }
-
             BoardAction(
                 label = if (state.signState is SignState.Submitting) "Signing..." else "Sign attendance",
                 onClick = onSign,
@@ -170,6 +165,18 @@ fun AttendanceScreen(
                     variant = BoardActionVariant.Quiet,
                 )
             }
+        }
+
+        when (val sign = state.signState) {
+            is SignState.Success -> BoardNotice(
+                message = "Attendance marked for this class.",
+                tone = BoardTone.Signal,
+            )
+            is SignState.Error -> BoardNotice(
+                message = "Sign failed. " + sign.message,
+                tone = BoardTone.Alert,
+            )
+            else -> Unit
         }
 
         BoardAction(
@@ -223,16 +230,42 @@ private fun SummaryContent(summary: AttendanceSummary) {
             BoardEmpty("No subjects in this semester.")
         } else {
             semester.subjects.forEach { subject ->
-                BoardRow(
-                    leading = subject.module,
-                    value = subject.subject,
-                    trailing = (subject.totalClasses - subject.absent).toString() + "/" +
-                        subject.totalClasses.toString() + " classes · " + percentLabel(subject.percent),
-                    mono = true,
-                )
+                SummarySubjectRow(subject)
             }
         }
     }
+}
+
+@Composable
+private fun SummarySubjectRow(subject: SubjectSummary) {
+    val palette = boardPalette()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 9.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = subject.module,
+            style = BoardMono,
+            color = palette.muted,
+            modifier = Modifier.widthIn(min = 64.dp),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(text = subject.subject, style = BoardBody, color = palette.ink)
+            Text(
+                text = (subject.totalClasses - subject.absent).toString() + "/" +
+                    subject.totalClasses.toString() + " classes · " + percentLabel(subject.percent),
+                style = BoardLabel,
+                color = palette.muted,
+            )
+        }
+    }
+    BoardRule()
 }
 
 @Composable
@@ -301,13 +334,18 @@ private fun OtpFields(
 ) {
     val palette = boardPalette()
     val focusRequesters = remember { List(OTP_LENGTH) { FocusRequester() } }
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         for (index in 0 until OTP_LENGTH) {
             val digit = otp.getOrNull(index)?.takeIf { it != ' ' }?.toString().orEmpty()
             Box(
                 modifier = Modifier
-                    .width(56.dp)
+                    .weight(1f)
+                    .widthIn(min = 56.dp)
                     .heightIn(min = 48.dp)
+                    .clickable { focusRequesters[index].requestFocus() }
                     .border(1.dp, palette.muted, RoundedCornerShape(4.dp))
                     .semantics { contentDescription = "OTP digit " + (index + 1) },
                 contentAlignment = Alignment.Center,
@@ -342,6 +380,7 @@ private fun OtpFields(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .focusRequester(focusRequesters[index])
                         .onPreviewKeyEvent { event ->
                             if (event.type == KeyEventType.KeyDown &&

@@ -92,10 +92,29 @@ class SignResultTextTest {
             "That code isn't valid. Ask your lecturer for a fresh code.",
             signErrorMessage("GraphQL error: Invalid OTP"),
         )
-        assertEquals("Couldn't sign attendance.", signErrorMessage("   "))
-        assertEquals("Something else failed.", signErrorMessage("Something else failed."))
+        assertEquals(SIGN_FALLBACK, signErrorMessage("   "))
+        assertEquals(SIGN_FALLBACK, signErrorMessage("Something else failed."))
+        assertEquals(SIGN_FALLBACK, signErrorMessage("GraphQL error: boom"))
+        assertFalse(signErrorMessage("Something else failed.").contains("Something else"))
+    }
+
+    @Test
+    fun offsetsAreConvertedToApuTimeBeforeFormatting() {
+        val details = formatSignDetails(
+            SignResult(
+                date = "2026-12-06T20:00:00Z",
+                startTime = "2026-12-07T01:30:00Z",
+                endTime = "2026-12-07T03:30:00Z",
+            ),
+            null,
+        )
+
+        assertEquals("7 Dec 2026", details.date)
+        assertEquals("09:30 - 11:30", details.time)
     }
 }
+
+private const val SIGN_FALLBACK = "Couldn't sign attendance. Check the code and try again."
 
 private val realResult = SignResult(
     classcode = "CSSE___CT074-3-2-CCP-LAB-37___2026-11-23",

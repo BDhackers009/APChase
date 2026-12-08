@@ -4,6 +4,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -15,6 +16,8 @@ data class SignDetails(
 )
 
 private const val CLASSCODE_SEPARATOR = "___"
+private const val SIGN_FALLBACK = "Couldn't sign attendance. Check the code and try again."
+private val APU_ZONE: ZoneOffset = ZoneOffset.ofHours(8)
 private val SIGN_DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 private val CLOCK_TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 private val TWELVE_HOUR = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
@@ -52,19 +55,21 @@ fun formatSignDetails(result: SignResult?, summary: AttendanceSummary?): SignDet
 
 fun signErrorMessage(raw: String?): String {
     val message = raw.orEmpty().trim().removePrefix("GraphQL error: ").trim()
-    if (message.isBlank()) return "Couldn't sign attendance."
     val lower = message.lowercase(Locale.ENGLISH)
     return when {
         "record exist" in lower -> "Attendance was already marked for this class."
         "invalid otp" in lower -> "That code isn't valid. Ask your lecturer for a fresh code."
-        else -> message
+        // Never echo server or GraphQL text back to the student.
+        else -> SIGN_FALLBACK
     }
 }
 
 private fun parseSignDate(value: String?): LocalDate? {
     val text = value?.trim().orEmpty()
     if (text.isEmpty()) return null
-    return runCatching { OffsetDateTime.parse(text).toLocalDate() }.getOrNull()
+    return runCatching {
+        OffsetDateTime.parse(text).withOffsetSameInstant(APU_ZONE).toLocalDate()
+    }.getOrNull()
         ?: runCatching { LocalDateTime.parse(text).toLocalDate() }.getOrNull()
         ?: runCatching { LocalDate.parse(text) }.getOrNull()
 }
@@ -72,7 +77,9 @@ private fun parseSignDate(value: String?): LocalDate? {
 private fun parseSignTime(value: String?): LocalTime? {
     val text = value?.trim().orEmpty()
     if (text.isEmpty()) return null
-    return runCatching { OffsetDateTime.parse(text).toLocalTime() }.getOrNull()
+    return runCatching {
+        OffsetDateTime.parse(text).withOffsetSameInstant(APU_ZONE).toLocalTime()
+    }.getOrNull()
         ?: runCatching { LocalTime.parse(text, TWENTY_FOUR_HOUR_SECONDS) }.getOrNull()
         ?: runCatching { LocalTime.parse(text, TWENTY_FOUR_HOUR) }.getOrNull()
         ?: runCatching { LocalTime.parse(text, TWELVE_HOUR) }.getOrNull()

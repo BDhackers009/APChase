@@ -1,5 +1,6 @@
 package com.bdhackers.aputui
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
@@ -90,6 +91,8 @@ class QuickLookupScreenTest {
             }
         }
 
+        composeRule.onNodeWithText("Week of 23 Nov").assertIsDisplayed()
+        composeRule.onAllNodesWithText("2026-11-23", substring = true).assertCountEquals(0)
         composeRule.onNodeWithText("tp123456").assertIsDisplayed()
         composeRule.onAllNodesWithText("INTAKE-B").onFirst().assertIsDisplayed()
         composeRule.onNodeWithText("GROUP-B").assertIsDisplayed()

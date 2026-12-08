@@ -12,6 +12,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -37,6 +41,7 @@ fun ProfileScreen(
     onRetry: () -> Unit,
 ) {
     val palette = boardPalette()
+    var confirmingSwitch by remember { mutableStateOf(false) }
     LazyColumn(modifier = Modifier.fillMaxSize().background(palette.paper)) {
         item(key = "top") {
             BoardScreen {
@@ -57,7 +62,29 @@ fun ProfileScreen(
                     onClick = onQuickLookup,
                     variant = BoardActionVariant.Primary,
                 )
-                BoardAction(label = "Switch student", onClick = onSwitchStudent)
+                if (confirmingSwitch) {
+                    BoardNotice(
+                        message = SWITCH_EXPLANATION,
+                        tone = BoardTone.Caution,
+                    )
+                    BoardAction(
+                        label = "Switch student",
+                        onClick = {
+                            confirmingSwitch = false
+                            onSwitchStudent()
+                        },
+                        variant = BoardActionVariant.Primary,
+                    )
+                    BoardAction(
+                        label = "Cancel",
+                        onClick = { confirmingSwitch = false },
+                    )
+                } else {
+                    BoardAction(label = "Switch student", onClick = { confirmingSwitch = true })
+                }
+                state.syncError?.let { error ->
+                    BoardNotice(message = error, tone = BoardTone.Alert)
+                }
                 BoardSection(title = "Available intakes", trailing = "${state.availableIntakes.size}")
             }
         }
@@ -77,6 +104,9 @@ fun ProfileScreen(
         }
     }
 }
+
+private const val SWITCH_EXPLANATION =
+    "Switching clears your saved TP, intake and group, the APU sign-in and the saved attendance on this device."
 
 @Composable
 private fun IntakeRow(intake: String, onLookup: (String) -> Unit) {

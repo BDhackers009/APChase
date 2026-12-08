@@ -48,6 +48,9 @@ class AttendanceViewModel(
     val state: StateFlow<AttendanceUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
     private var signJob: Job? = null
+
+    /** Bumped whenever the session changes so a late response cannot write into a new one. */
+    private var sessionEpoch = 0
     private val mockSigner = AttendanceSigner {
         delay(MOCK_SIGN_DELAY_MS)
         Result.success(SignResult())
@@ -62,7 +65,11 @@ class AttendanceViewModel(
         load()
     }
 
-    fun hardRefresh() = refresh()
+    fun hardRefresh() {
+        loadJob?.cancel()
+        source.invalidateSummary()
+        load()
+    }
 
     fun onOtpChange(value: String) {
         val slots = CharArray(OTP_LENGTH) { index ->
@@ -72,6 +79,7 @@ class AttendanceViewModel(
     }
 
     fun signOut() {
+        sessionEpoch += 1
         session.clear()
         signJob?.cancel()
         loadJob?.cancel()
@@ -93,6 +101,7 @@ class AttendanceViewModel(
             return
         }
         if (signJob?.isActive == true) return
+        val epoch = sessionEpoch
         signJob = viewModelScope.launch {
             _state.update { it.copy(signState = SignState.Submitting) }
             val result = try {
@@ -109,6 +118,7 @@ class AttendanceViewModel(
                 expireSession(SignState.Error(SESSION_EXPIRED_MESSAGE))
                 return@launch
             }
+            if (!isCurrent(epoch)) return@launch
             val succeeded = result.isSuccess
             _state.update { current ->
                 current.copy(
@@ -130,6 +140,9 @@ class AttendanceViewModel(
     }
 
     private fun expireSession(signState: SignState = SignState.Idle) {
+        sessionEpoch += 1
+        loadJob?.cancel()
+        signJob?.cancel()
         session.clear()
         source.invalidateSummary()
         _state.update {
@@ -145,7 +158,10 @@ class AttendanceViewModel(
         }
     }
 
+    private fun isCurrent(epoch: Int): Boolean = epoch == sessionEpoch && session.isSignedIn
+
     private fun load() {
+        val epoch = sessionEpoch
         loadJob = viewModelScope.launch {
             if (!session.isSignedIn) {
                 _state.update {
@@ -160,21 +176,23 @@ class AttendanceViewModel(
             } catch (_: Exception) {
                 null
             }
-            if (cached != null) {
+            if (cached != null && isCurrent(epoch)) {
                 _state.update { it.copy(summary = cached, stale = false) }
             }
 
             try {
                 val fresh = withContext(workDispatcher) { source.refreshSummary() }
-                _state.update {
-                    it.copy(summary = fresh, loading = false, stale = false, offline = false, error = null)
+                if (isCurrent(epoch)) {
+                    _state.update {
+                        it.copy(summary = fresh, loading = false, stale = false, offline = false, error = null)
+                    }
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (expired: SessionExpiredException) {
                 expireSession()
-                return@launch
             } catch (_: Exception) {
+                if (!isCurrent(epoch)) return@launch
                 _state.update { current ->
                     val hasData = current.summary != null
                     current.copy(

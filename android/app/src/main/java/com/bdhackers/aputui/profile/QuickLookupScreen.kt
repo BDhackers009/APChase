@@ -46,6 +46,7 @@ import com.bdhackers.aputui.ui.theme.BoardSection
 import com.bdhackers.aputui.ui.theme.BoardTone
 import com.bdhackers.aputui.ui.theme.BoardValue
 import com.bdhackers.aputui.ui.theme.boardPalette
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -53,6 +54,7 @@ import java.util.Locale
 
 private val ApuZone = ZoneOffset.ofHours(8)
 private val DateFormat = DateTimeFormatter.ofPattern("d MMM, HH:mm", Locale.ENGLISH)
+private val WeekLabelFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 
 @Composable
 fun QuickLookupScreen(
@@ -282,7 +284,7 @@ private fun TimetableResult(
     onNextWeek: () -> Unit,
     onSelectDay: (String) -> Unit,
 ) {
-    BoardSection(title = "Timetable", trailing = state.week.ifBlank { null })
+    BoardSection(title = "Timetable", trailing = weekLabel(state.week))
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -381,6 +383,13 @@ private fun ExamRow(exam: Exam) {
 private enum class LookupExamFilter(val label: String) {
     All("All"), Upcoming("Upcoming"), Past("Past"), Unknown("Unknown"),
 }
+
+private fun weekLabel(week: String): String? =
+    week.takeIf { it.isNotBlank() }?.let { value ->
+        runCatching { LocalDate.parse(value).format(WeekLabelFormat) }
+            .getOrNull()
+            ?.let { "Week of " + it }
+    }
 
 private fun examDate(exam: Exam): String {
     val start = exam.since?.let { value ->

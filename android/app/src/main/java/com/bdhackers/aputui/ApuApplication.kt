@@ -23,7 +23,7 @@ class ApuApplication : Application() {
         }
 
     val authSession: AuthSession by lazy {
-        AuthSession(EncryptedSessionStore(this), onClear = AppWebSession::clear)
+        AuthSession(EncryptedSessionStore(this), onClear = { AppWebSession.clear(this) })
     }
     val httpTransport: HttpTransport by lazy { UrlConnectionTransport() }
     val authApi: AuthApi by lazy { AuthApi(httpTransport, authSession) }

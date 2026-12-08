@@ -266,6 +266,54 @@ class AttendanceViewModelTest {
     }
 
     @Test
+    fun signOutDuringAnInFlightRefreshLeavesNoSummaryBehind() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val gate = CompletableDeferred<Unit>()
+        val source = FakeSource(cached = null, gate = gate, uncancellable = true)
+        val viewModel = AttendanceViewModel(
+            source,
+            successSigner,
+            signedInSession(),
+            StandardTestDispatcher(testScheduler),
+        )
+        runCurrent()
+        assertEquals(1, source.refreshCalls)
+
+        viewModel.signOut()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertNull(viewModel.state.value.summary)
+        assertFalse(viewModel.state.value.signedIn)
+    }
+
+    @Test
+    fun hardRefreshInvalidatesTheCacheThenReloads() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val gate = CompletableDeferred<Unit>()
+        val source = FakeSource(cached = cachedSummary, gate = gate, gateFromRefreshCall = 2)
+        val viewModel = AttendanceViewModel(
+            source,
+            successSigner,
+            signedInSession(),
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+        assertEquals(1, source.refreshCalls)
+        assertEquals(freshSummary, viewModel.state.value.summary)
+
+        viewModel.hardRefresh()
+        runCurrent()
+
+        assertEquals(1, source.invalidateCalls)
+        assertEquals(2, source.refreshCalls)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(freshSummary, viewModel.state.value.summary)
+    }
+
+    @Test
     fun recordExistErrorBecomesGuidance() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val signer = AttendanceSigner {
@@ -409,12 +457,13 @@ private class StubSessionStore(var saved: StoredSession? = null) : SessionStore 
 }
 
 private class FakeSource(
-    private val cached: AttendanceSummary?,
+    private var cached: AttendanceSummary?,
     private val fresh: AttendanceSummary = freshSummary,
     private val gate: CompletableDeferred<Unit>? = null,
     private val gateFromRefreshCall: Int = 1,
     private val fail: Boolean = false,
     private val failWith: Exception? = null,
+    private val uncancellable: Boolean = false,
 ) : AttendanceSource {
     var refreshCalls = 0
         private set
@@ -425,13 +474,20 @@ private class FakeSource(
 
     override fun invalidateSummary() {
         invalidateCalls += 1
+        cached = null
     }
 
     override suspend fun refreshSummary(): AttendanceSummary {
         refreshCalls += 1
         failWith?.let { throw it }
         if (fail) throw IllegalStateException("network")
-        if (refreshCalls >= gateFromRefreshCall) gate?.await()
+        if (refreshCalls >= gateFromRefreshCall) {
+            if (uncancellable) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gate?.await() }
+            } else {
+                gate?.await()
+            }
+        }
         return fresh
     }
 }

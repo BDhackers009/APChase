@@ -4,6 +4,7 @@ import com.bdhackers.aputui.auth.AuthSession
 import com.bdhackers.aputui.auth.HttpTransport
 import com.bdhackers.aputui.auth.SessionExpiredException
 import com.bdhackers.aputui.attendance.SignRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,6 +62,30 @@ class SignRepositoryTest {
     }
 
     @Test
+    fun cancellationPropagatesInsteadOfBecomingAFailure() = runTest {
+        val transport = SignFakeTransport(cancel = true)
+
+        val thrown = runCatching {
+            SignRepository(signedInSession(), transport).sign("123")
+        }.exceptionOrNull()
+
+        assertTrue(thrown is CancellationException)
+    }
+
+    @Test
+    fun graphQlAuthErrorsBecomeSessionExpiry() = runTest {
+        for (message in listOf("Unauthorized", "Invalid token", "Session expired")) {
+            val transport = SignFakeTransport(
+                postResult = "{\"errors\":[{\"message\":\"GraphQL error: " + message + "\"}]}",
+            )
+
+            val result = SignRepository(signedInSession(), transport).sign("123")
+
+            assertTrue(message, result.exceptionOrNull() is SessionExpiredException)
+        }
+    }
+
+    @Test
     fun missingCredentialsFailWithoutANetworkCall() = runTest {
         val transport = SignFakeTransport()
         val session = AuthSession().apply { signIn("token-test", "user-test") }
@@ -82,6 +107,7 @@ private class SignFakeTransport(
     private val postResult: String = "{\"data\":{\"updateAttendance\":{\"id\":\"1\",\"attendance\":\"Y\",\"classcode\":\"CLASS-1\"}}}",
     private val fail: Boolean = false,
     private val failStatus: Int? = null,
+    private val cancel: Boolean = false,
 ) : HttpTransport {
     var url: String = ""
         private set
@@ -99,6 +125,7 @@ private class SignFakeTransport(
         this.url = url
         this.body = body
         this.headers = headers
+        if (cancel) throw CancellationException("cancelled")
         failStatus?.let { throw IllegalStateException("HTTP " + it) }
         if (fail) throw IllegalStateException("HTTP 500")
         return postResult
