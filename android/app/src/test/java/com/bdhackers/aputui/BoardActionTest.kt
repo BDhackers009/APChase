@@ -3,12 +3,14 @@ package com.bdhackers.aputui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
@@ -16,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
 import com.bdhackers.aputui.ui.theme.BoardAction
 import com.bdhackers.aputui.ui.theme.BoardActionVariant
+import com.bdhackers.aputui.ui.theme.BoardRow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -94,5 +97,52 @@ class BoardActionTest {
             .fetchSemanticsNode()
             .config[SemanticsProperties.Selected]
         assertEquals(true, selected)
+    }
+
+    @Test
+    fun aFilterChipExposesItsContentDescriptionOnTheClickableNode() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                BoardAction(
+                    label = "Room TEST-ROOM",
+                    onClick = {},
+                    variant = BoardActionVariant.Filter,
+                    contentDescription = "Room TEST-ROOM schedule",
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithContentDescription("Room TEST-ROOM schedule")
+            .assertHasClickAction()
+    }
+
+    @Test
+    fun aBoardRowRendersItsActionSlotBelowTheTrailingText() {
+        var clicks = 0
+        composeRule.setContent {
+            ApuCompanionTheme {
+                BoardRow(
+                    leading = "09:00",
+                    value = "TEST101",
+                    trailing = "TEST-CAMPUS",
+                    actions = {
+                        BoardAction(
+                            label = "Room TEST-ROOM",
+                            onClick = { clicks += 1 },
+                            variant = BoardActionVariant.Filter,
+                        )
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("TEST-CAMPUS").assertIsDisplayed()
+        composeRule.onNodeWithText("Room TEST-ROOM").assertIsDisplayed()
+        composeRule
+            .onNode(hasClickAction() and hasText("Room TEST-ROOM"))
+            .assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Room TEST-ROOM").performClick()
+        assertEquals(1, clicks)
     }
 }

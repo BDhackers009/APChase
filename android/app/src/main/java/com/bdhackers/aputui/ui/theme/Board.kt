@@ -250,6 +250,7 @@ fun BoardRow(
     value: String,
     trailing: String? = null,
     mono: Boolean = false,
+    actions: (@Composable () -> Unit)? = null,
 ) {
     val palette = boardPalette()
     Row(
@@ -273,6 +274,9 @@ fun BoardRow(
             )
             if (trailing != null) {
                 Text(text = trailing, style = BoardBody, color = palette.muted)
+            }
+            if (actions != null) {
+                Box(modifier = Modifier.padding(top = 6.dp)) { actions() }
             }
         }
     }
@@ -310,8 +314,10 @@ fun BoardAction(
     selected: Boolean = false,
     enabled: Boolean = true,
     loading: Boolean = false,
+    contentDescription: String? = null,
 ) {
     val palette = boardPalette()
+    val description = contentDescription
     val active = enabled && !loading
     val filled = active && (
         variant == BoardActionVariant.Primary ||
@@ -338,8 +344,9 @@ fun BoardAction(
             .border(1.dp, outline, RoundedCornerShape(4.dp))
             .clickable(enabled = active, role = Role.Button, onClick = onClick)
             .then(
-                if (loading || variant == BoardActionVariant.Filter) {
+                if (description != null || loading || variant == BoardActionVariant.Filter) {
                     Modifier.semantics {
+                        if (description != null) this.contentDescription = description
                         if (loading) stateDescription = "Busy"
                         if (variant == BoardActionVariant.Filter) this.selected = selected
                     }
