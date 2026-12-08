@@ -1,6 +1,7 @@
 package com.bdhackers.aputui
 
 import com.bdhackers.aputui.data.ApuRepository
+import com.bdhackers.aputui.engine.CampusClass
 import com.bdhackers.aputui.engine.CampusSnapshot
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.DailySnapshot
@@ -15,6 +16,8 @@ import com.bdhackers.aputui.engine.RoomAvailability
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.engine.TimetableSnapshot
 import com.bdhackers.aputui.schedule.ALL_DAYS
+import com.bdhackers.aputui.schedule.ROOM_LOAD_FAILED
+import com.bdhackers.aputui.schedule.RoomRow
 import com.bdhackers.aputui.schedule.TimetableViewModel
 import java.time.Clock
 import java.time.Instant
@@ -312,6 +315,125 @@ class TimetableViewModelTest {
         assertTrue(repository.callContexts.none { it.second == Dispatchers.Main })
         assertFalse(viewModel.state.value.loading)
     }
+
+    @Test
+    fun openingARoomFromAllUsesTheTappedWeekdayAndClosingRestoresAll() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TimetableViewModel(FakeTimetableRepository(), fixedClock, StandardTestDispatcher(testScheduler))
+        advanceUntilIdle()
+
+        viewModel.openRoom("TEST-ROOM", "WED")
+
+        assertEquals("TEST-ROOM", viewModel.state.value.room)
+        assertEquals("WED", viewModel.state.value.selectedDay)
+        assertEquals(ALL_DAYS, viewModel.state.value.previousDay)
+
+        viewModel.closeRoom()
+
+        assertNull(viewModel.state.value.room)
+        assertEquals(ALL_DAYS, viewModel.state.value.selectedDay)
+    }
+
+    @Test
+    fun openingARoomFromAFilteredDayKeepsThatDay() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TimetableViewModel(FakeTimetableRepository(), fixedClock, StandardTestDispatcher(testScheduler))
+        advanceUntilIdle()
+
+        viewModel.selectDay("WED")
+        viewModel.openRoom("TEST-ROOM-2", "MON")
+
+        assertEquals("WED", viewModel.state.value.selectedDay)
+
+        viewModel.closeRoom()
+
+        assertEquals("WED", viewModel.state.value.selectedDay)
+    }
+
+    @Test
+    fun roomModeLoadsTheCampusScheduleOnceAndReusesIt() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = FakeTimetableRepository()
+        val viewModel = TimetableViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
+        advanceUntilIdle()
+
+        viewModel.openRoom("TEST-ROOM", "MON")
+        advanceUntilIdle()
+        viewModel.openRoom("TEST-ROOM", "WED")
+        advanceUntilIdle()
+
+        assertEquals(1, repository.campusCalls)
+        assertEquals(2, viewModel.state.value.roomRows.count { it is RoomRow.Class })
+    }
+
+    @Test
+    fun unusableRoomsNeverEnterRoomModeOrFetch() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = FakeTimetableRepository()
+        val viewModel = TimetableViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
+        advanceUntilIdle()
+
+        viewModel.openRoom("TBA", "MON")
+        advanceUntilIdle()
+
+        assertNull(viewModel.state.value.room)
+        assertEquals(0, repository.campusCalls)
+    }
+
+    @Test
+    fun campusFailureShowsTheRoomErrorAndRefreshRetries() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = FakeTimetableRepository().apply { failCampus = true }
+        val viewModel = TimetableViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
+        advanceUntilIdle()
+
+        viewModel.openRoom("TEST-ROOM", "MON")
+        advanceUntilIdle()
+
+        assertEquals(ROOM_LOAD_FAILED, viewModel.state.value.roomError)
+        assertFalse(viewModel.state.value.roomLoading)
+
+        repository.failCampus = false
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        assertNull(viewModel.state.value.roomError)
+        assertEquals(2, repository.campusCalls)
+        assertTrue(viewModel.state.value.roomRows.isNotEmpty())
+    }
+
+    @Test
+    fun roomModeKeepsItsWeekdayWhenTheWeekChanges() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TimetableViewModel(FakeTimetableRepository(), fixedClock, StandardTestDispatcher(testScheduler))
+        advanceUntilIdle()
+
+        viewModel.selectDay("MON")
+        viewModel.openRoom("TEST-ROOM", "MON")
+        viewModel.nextWeek()
+        advanceUntilIdle()
+
+        assertEquals("MON", viewModel.state.value.selectedDay)
+        assertFalse(viewModel.state.value.roomIsCurrentWeek)
+        assertTrue(viewModel.state.value.roomRows.isNotEmpty())
+    }
+
+    @Test
+    fun resetClearsRoomModeAndCampusData() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TimetableViewModel(FakeTimetableRepository(), fixedClock, StandardTestDispatcher(testScheduler))
+        advanceUntilIdle()
+
+        viewModel.openRoom("TEST-ROOM", "MON")
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.campusClasses.isNotEmpty())
+
+        viewModel.reset()
+
+        assertNull(viewModel.state.value.room)
+        assertTrue(viewModel.state.value.campusClasses.isEmpty())
+        assertFalse(viewModel.state.value.campusLoaded)
+    }
 }
 
 private val testConfig = EngineConfig(
@@ -319,6 +441,54 @@ private val testConfig = EngineConfig(
     intake = "INTAKE-TEST",
     group = "GROUP-TEST",
     availableIntakes = listOf("INTAKE-TEST"),
+)
+
+private val testCampus = CampusSnapshot(
+    classes = listOf(
+        CampusClass(
+            intake = "INTAKE-TEST",
+            modid = "TEST101",
+            moduleName = null,
+            day = "MON",
+            location = "TEST-CAMPUS",
+            room = "TEST-ROOM",
+            lecturer = "Synthetic lecturer",
+            timeFrom = "9:00 AM",
+            timeTo = "10:00 AM",
+            timeFromIso = "09:00",
+            timeToIso = "10:00",
+        ),
+        CampusClass(
+            intake = "INTAKE-TEST",
+            modid = "TEST102",
+            moduleName = null,
+            day = "MON",
+            location = "TEST-CAMPUS",
+            room = "TEST-ROOM",
+            lecturer = "Another lecturer",
+            timeFrom = "11:00 AM",
+            timeTo = "12:00 PM",
+            timeFromIso = "11:00",
+            timeToIso = "12:00",
+        ),
+        CampusClass(
+            intake = "INTAKE-TEST",
+            modid = "TEST103",
+            moduleName = null,
+            day = "WED",
+            location = "TEST-CAMPUS",
+            room = "TEST-ROOM-2",
+            lecturer = "Another lecturer",
+            timeFrom = "1:00 PM",
+            timeTo = "2:00 PM",
+            timeFromIso = "13:00",
+            timeToIso = "14:00",
+        ),
+    ),
+    etag = null,
+    lastModified = null,
+    fromCache = true,
+    cacheError = null,
 )
 
 private val mondayClass = TimetableClass(
@@ -360,11 +530,15 @@ private class FakeTimetableRepository(
     private val refreshGate: CompletableDeferred<Unit>? = null,
     var failRefreshes: Boolean = false,
     private val refreshErrorCode: String = "network",
+    private val campusSnapshot: CampusSnapshot? = testCampus,
+    var failCampus: Boolean = false,
 ) : ApuRepository {
     val callContexts = mutableListOf<Pair<String, CoroutineContext?>>()
     val cachedWeeks = mutableListOf<String>()
     val refreshWeeks = mutableListOf<String>()
     var refreshCalls = 0
+        private set
+    var campusCalls = 0
         private set
 
     override suspend fun loadConfig(): EngineConfig {
@@ -402,7 +576,12 @@ private class FakeTimetableRepository(
 
     override suspend fun refreshExams(intake: String): ExamSnapshot = error("not used")
 
-    override suspend fun campusSchedule(forceRefresh: Boolean): CampusSnapshot = error("not used")
+    override suspend fun campusSchedule(forceRefresh: Boolean): CampusSnapshot {
+        record("campusSchedule")
+        campusCalls += 1
+        if (failCampus) throw TimetableEngineException("network")
+        return campusSnapshot ?: error("no campus snapshot")
+    }
 
     override suspend fun roomAvailabilities(
         day: String,

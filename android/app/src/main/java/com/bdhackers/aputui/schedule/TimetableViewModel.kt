@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.bdhackers.aputui.data.ApuRepository
+import com.bdhackers.aputui.engine.CampusClass
 import com.bdhackers.aputui.engine.EngineException
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.engine.TimetableSnapshot
@@ -39,11 +40,31 @@ data class TimetableUiState(
     val loading: Boolean = true,
     val error: String? = null,
     val hasSavedData: Boolean = false,
+    val room: String? = null,
+    val previousDay: String = ALL_DAYS,
+    val campusClasses: List<CampusClass> = emptyList(),
+    val campusLoaded: Boolean = false,
+    val roomLoading: Boolean = false,
+    val roomError: String? = null,
+    val currentWeek: String = "",
 ) {
     val days: List<String>
-        get() = listOf(ALL_DAYS) + WEEKDAY_ORDER.filter { day ->
-            classes.any { it.weekday.equals(day, ignoreCase = true) }
+        get() = if (room != null) {
+            WEEKDAY_ORDER
+        } else {
+            listOf(ALL_DAYS) + WEEKDAY_ORDER.filter { day ->
+                classes.any { it.weekday.equals(day, ignoreCase = true) }
+            }
         }
+
+    val roomRows: List<RoomRow>
+        get() {
+            val room = room ?: return emptyList()
+            return roomRows(campusClasses, room, selectedDay)
+        }
+
+    val roomIsCurrentWeek: Boolean
+        get() = week == currentWeek
 
     val visibleClasses: List<TimetableClass>
         get() = if (selectedDay == ALL_DAYS) {
@@ -61,6 +82,7 @@ class TimetableViewModel(
     private val _state = MutableStateFlow(TimetableUiState())
     val state: StateFlow<TimetableUiState> = _state.asStateFlow()
     private var loadJob: Job? = null
+    private var campusJob: Job? = null
 
     init {
         load(initialWeek(), isNavigation = false)
@@ -69,6 +91,36 @@ class TimetableViewModel(
     fun refresh() {
         if (loadJob?.isActive == true) return
         load(_state.value.week, isNavigation = false)
+        if (_state.value.room != null && !_state.value.campusLoaded) loadCampusOnce()
+    }
+
+    fun openRoom(room: String, weekday: String) {
+        if (!isSelectableRoom(room)) return
+        val current = _state.value
+        val day = if (current.selectedDay != ALL_DAYS) {
+            current.selectedDay
+        } else {
+            weekday.ifBlank { ALL_DAYS }
+        }
+        _state.update {
+            it.copy(
+                room = room.trim(),
+                previousDay = it.selectedDay,
+                selectedDay = day,
+                roomError = null,
+            )
+        }
+        loadCampusOnce()
+    }
+
+    fun closeRoom() = _state.update {
+        it.copy(
+            room = null,
+            selectedDay = it.previousDay,
+            previousDay = ALL_DAYS,
+            roomError = null,
+            roomLoading = false,
+        )
     }
 
     fun hardRefresh() = refresh()
@@ -76,7 +128,13 @@ class TimetableViewModel(
     /** Drops the previous student's rows without touching the week the screen shows. */
     fun reset() {
         loadJob?.cancel()
-        _state.value = TimetableUiState(week = initialWeek(), loading = false)
+        campusJob?.cancel()
+        val current = initialWeek()
+        _state.value = TimetableUiState(
+            week = current,
+            currentWeek = current,
+            loading = false,
+        )
     }
 
     fun previousWeek() = navigateWeeks(-1)
@@ -102,10 +160,22 @@ class TimetableViewModel(
     private fun load(week: String, isNavigation: Boolean) {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            _state.update { it.copy(week = week, loading = true, error = null, offline = false) }
+            _state.update {
+                it.copy(
+                    week = week,
+                    currentWeek = initialWeek(),
+                    loading = true,
+                    error = null,
+                    offline = false,
+                )
+            }
 
-            fun resolveDay(current: String, classes: List<TimetableClass>): String =
-                if (isNavigation && current != ALL_DAYS &&
+            fun resolveDay(
+                current: String,
+                classes: List<TimetableClass>,
+                room: String?,
+            ): String =
+                if (room == null && isNavigation && current != ALL_DAYS &&
                     classes.none { it.weekday.equals(current, ignoreCase = true) }
                 ) {
                     ALL_DAYS
@@ -169,7 +239,7 @@ class TimetableViewModel(
                     refreshedAt = cached.snapshot?.refreshedAt,
                     stale = cached.snapshot?.stale ?: false,
                     hasSavedData = cached.snapshot != null,
-                    selectedDay = resolveDay(state.selectedDay, cachedClasses),
+                    selectedDay = resolveDay(state.selectedDay, cachedClasses, state.room),
                     loading = true,
                 )
             }
@@ -187,7 +257,31 @@ class TimetableViewModel(
                     loading = false,
                     error = result.error,
                     hasSavedData = displayed != null,
-                    selectedDay = resolveDay(state.selectedDay, displayedClasses),
+                    selectedDay = resolveDay(state.selectedDay, displayedClasses, state.room),
+                )
+            }
+        }
+    }
+
+    private fun loadCampusOnce() {
+        if (_state.value.campusLoaded) return
+        if (campusJob?.isActive == true) return
+        campusJob = viewModelScope.launch {
+            _state.update { it.copy(roomLoading = true, roomError = null) }
+            val snapshot = try {
+                withContext(workDispatcher) { repository.campusSchedule(false) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                _state.update { it.copy(roomLoading = false, roomError = ROOM_LOAD_FAILED) }
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    campusClasses = snapshot.classes,
+                    campusLoaded = true,
+                    roomLoading = false,
+                    roomError = null,
                 )
             }
         }
