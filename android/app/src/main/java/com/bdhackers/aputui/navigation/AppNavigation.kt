@@ -129,7 +129,12 @@ fun AppNavigation(
     }
 
     LaunchedEffect(state.hasProfile) {
-        if (state.hasProfile) todayViewModel.refresh()
+        if (state.hasProfile) {
+            // A new profile replaces every cached tab, not just Today.
+            todayViewModel.refresh()
+            timetableViewModel.refresh()
+            examsViewModel.refresh()
+        }
     }
 
     Scaffold(
@@ -196,6 +201,7 @@ fun AppNavigation(
                 )
             }
             composable(Route.Profile) {
+                val switchScope = rememberCoroutineScope()
                 ProfileScreen(
                     state = state,
                     onLookupIntake = { intake ->
@@ -203,6 +209,21 @@ fun AppNavigation(
                         navController.navigate(Route.Lookup)
                     },
                     onQuickLookup = { navController.navigate(Route.Lookup) },
+                    onSwitchStudent = {
+                        switchScope.launch {
+                            if (profileViewModel.switchStudent()) {
+                                // Clears the APU session, the WebView jar and every cached tab.
+                                attendanceViewModel.signOut()
+                                todayViewModel.reset()
+                                timetableViewModel.reset()
+                                examsViewModel.reset()
+                                navController.navigate(Route.Onboarding) {
+                                    popUpTo(navController.graph.id) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                    },
                     onRetry = profileViewModel::retryLoad,
                 )
             }

@@ -37,6 +37,7 @@ class ProfileScreenTest {
                     state = savedProfile,
                     onLookupIntake = { selected = it },
                     onQuickLookup = {},
+                    onSwitchStudent = {},
                     onRetry = {},
                 )
             }
@@ -63,6 +64,7 @@ class ProfileScreenTest {
                     state = savedProfile,
                     onLookupIntake = { selected = it },
                     onQuickLookup = {},
+                    onSwitchStudent = {},
                     onRetry = {},
                 )
             }
@@ -77,6 +79,26 @@ class ProfileScreenTest {
     }
 
     @Test
+    fun switchStudentCallsBack() {
+        var switches = 0
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = { switches += 1 },
+                    onRetry = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Switch student").performClick()
+
+        assertEquals(1, switches)
+    }
+
+    @Test
     fun noAvailableIntakesAndLoadFailureAreExplicit() {
         var retries = 0
         composeRule.setContent {
@@ -88,6 +110,7 @@ class ProfileScreenTest {
                     ),
                     onLookupIntake = {},
                     onQuickLookup = {},
+                    onSwitchStudent = {},
                     onRetry = { retries += 1 },
                 )
             }
@@ -110,6 +133,7 @@ class ProfileScreenTest {
                         state = savedProfile.copy(availableIntakes = listOf("INTAKE-OLD")),
                         onLookupIntake = {},
                         onQuickLookup = {},
+                        onSwitchStudent = {},
                         onRetry = {},
                     )
                 }
@@ -117,6 +141,7 @@ class ProfileScreenTest {
         }
 
         composeRule.onNodeWithText("View").assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Switch student").assertHeightIsAtLeast(48.dp)
     }
 }
 

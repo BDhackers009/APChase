@@ -130,6 +130,29 @@ class ProfileViewModel(private val repository: ApuRepository) : ViewModel() {
         }
     }
 
+    /**
+     * Clears the saved TP, intake and group. Returns false when the save failed, so
+     * navigation can keep the student on Profile instead of pretending the switch worked.
+     */
+    suspend fun switchStudent(): Boolean {
+        if (_state.value.isSaving) return false
+        _state.update { it.copy(isSaving = true, tpError = null, syncError = null) }
+        return try {
+            repository.saveConfig(
+                EngineConfig(tp = "", intake = "", group = "", availableIntakes = emptyList()),
+            )
+            _state.value = ProfileUiState(isLoading = false)
+            true
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            _state.update {
+                it.copy(isSaving = false, syncError = "Couldn't switch student. Try again.")
+            }
+            false
+        }
+    }
+
     companion object {
         fun factory(repository: ApuRepository): ViewModelProvider.Factory = viewModelFactory {
             initializer { ProfileViewModel(repository) }

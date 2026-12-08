@@ -73,6 +73,12 @@ class TodayViewModel(
 
     fun hardRefresh() = refresh()
 
+    /** Drops the previous student's day; a new profile reloads it. */
+    fun reset() {
+        loadJob?.cancel()
+        _state.value = TodayUiState(loading = false)
+    }
+
     private fun load() {
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null) }

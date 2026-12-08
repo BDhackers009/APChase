@@ -47,6 +47,26 @@ class ExamsViewModelTest {
     }
 
     @Test
+    fun resetForgetsThePreviousStudentsExams() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = ExamsViewModel(
+            FakeExamsRepository(),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.upcoming.isNotEmpty())
+
+        viewModel.reset()
+
+        assertTrue(viewModel.state.value.upcoming.isEmpty())
+        assertTrue(viewModel.state.value.past.isEmpty())
+        assertTrue(viewModel.state.value.unknownDate.isEmpty())
+        assertFalse(viewModel.state.value.hasSavedData)
+        assertFalse(viewModel.state.value.loading)
+    }
+
+    @Test
     fun cachedSnapshotIsEmittedBeforeTheRefreshFinishes() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val refreshGate = CompletableDeferred<Unit>()

@@ -33,6 +33,7 @@ fun ProfileScreen(
     state: ProfileUiState,
     onLookupIntake: (String) -> Unit,
     onQuickLookup: () -> Unit,
+    onSwitchStudent: () -> Unit,
     onRetry: () -> Unit,
 ) {
     val palette = boardPalette()
@@ -56,6 +57,7 @@ fun ProfileScreen(
                     onClick = onQuickLookup,
                     variant = BoardActionVariant.Primary,
                 )
+                BoardAction(label = "Switch student", onClick = onSwitchStudent)
                 BoardSection(title = "Available intakes", trailing = "${state.availableIntakes.size}")
             }
         }

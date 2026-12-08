@@ -174,6 +174,53 @@ class ProfileViewModelTest {
     }
 
     @Test
+    fun switchingStudentClearsTheSavedProfileAndANewTpRebuildsTheTabs() = runTest(dispatcher) {
+        val repository = FakeRepository(loadResult = Result.success(configuredConfig()))
+        val viewModel = ProfileViewModel(repository)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.switchStudent())
+
+        val saved = requireNotNull(repository.savedConfig)
+        assertEquals("", saved.tp)
+        assertEquals("", saved.intake)
+        assertEquals("", saved.group)
+        assertTrue(saved.availableIntakes.isEmpty())
+
+        val cleared = viewModel.state.value
+        assertFalse(cleared.hasProfile)
+        assertEquals("", cleared.tp)
+        assertEquals("", cleared.intake)
+        assertEquals("", cleared.group)
+        assertEquals(emptyList<String>(), cleared.availableIntakes)
+        assertFalse(cleared.isLoading)
+        assertNull(cleared.syncError)
+
+        viewModel.onTpChange("NEW-TP")
+        viewModel.continueWithTp()
+        advanceUntilIdle()
+
+        assertEquals("NEW-TP", repository.savedConfig?.tp)
+        assertTrue(viewModel.state.value.hasProfile)
+    }
+
+    @Test
+    fun failedSwitchKeepsTheProfileAndShowsGuidance() = runTest(dispatcher) {
+        val repository = FakeRepository(
+            loadResult = Result.success(configuredConfig()),
+            saveResult = Result.failure(IllegalStateException("synthetic save failure")),
+        )
+        val viewModel = ProfileViewModel(repository)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.switchStudent())
+
+        assertTrue(viewModel.state.value.hasProfile)
+        assertEquals("Couldn't switch student. Try again.", viewModel.state.value.syncError)
+        assertNull(repository.savedConfig)
+    }
+
+    @Test
     fun editingTpClearsValidationAndPreviousSyncError() = runTest(dispatcher) {
         val repository = FakeRepository(
             syncResult = Result.failure(IllegalStateException("synthetic upstream failure")),
@@ -190,6 +237,13 @@ class ProfileViewModelTest {
         assertEquals("TEST-TP", viewModel.state.value.tp)
     }
 }
+
+private fun configuredConfig() = EngineConfig(
+    tp = "TEST-TP",
+    intake = "INTAKE-NEW",
+    group = "GROUP-TEST",
+    availableIntakes = listOf("INTAKE-OLD", "INTAKE-NEW"),
+)
 
 private fun emptyConfig() = EngineConfig(
     tp = "",

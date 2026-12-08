@@ -49,6 +49,25 @@ class TodayViewModelTest {
     }
 
     @Test
+    fun resetForgetsThePreviousStudentsDay() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TodayViewModel(
+            FakeTodayRepository(),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.todayClasses.isNotEmpty())
+
+        viewModel.reset()
+
+        assertTrue(viewModel.state.value.todayClasses.isEmpty())
+        assertNull(viewModel.state.value.nextClass)
+        assertNull(viewModel.state.value.nextExam)
+        assertFalse(viewModel.state.value.loading)
+    }
+
+    @Test
     fun cachedDataIsEmittedBeforeBackgroundRefreshCompletes() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val refreshGate = CompletableDeferred<Unit>()

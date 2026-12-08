@@ -65,6 +65,12 @@ class ExamsViewModel(
 
     fun hardRefresh() = refresh()
 
+    /** Drops the previous student's exams; a new profile reloads them. */
+    fun reset() {
+        loadJob?.cancel()
+        _state.value = ExamsUiState(loading = false)
+    }
+
     fun selectFilter(filter: ExamGroupFilter) {
         _state.update { it.copy(filter = filter) }
     }

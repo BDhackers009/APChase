@@ -73,6 +73,12 @@ class TimetableViewModel(
 
     fun hardRefresh() = refresh()
 
+    /** Drops the previous student's rows without touching the week the screen shows. */
+    fun reset() {
+        loadJob?.cancel()
+        _state.value = TimetableUiState(week = initialWeek(), loading = false)
+    }
+
     fun previousWeek() = navigateWeeks(-1)
 
     fun nextWeek() = navigateWeeks(1)

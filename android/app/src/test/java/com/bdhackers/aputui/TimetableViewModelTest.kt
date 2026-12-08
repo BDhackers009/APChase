@@ -49,6 +49,25 @@ class TimetableViewModelTest {
     }
 
     @Test
+    fun resetForgetsThePreviousStudentsTimetable() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TimetableViewModel(
+            FakeTimetableRepository(),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.classes.isNotEmpty())
+
+        viewModel.reset()
+
+        assertTrue(viewModel.state.value.classes.isEmpty())
+        assertFalse(viewModel.state.value.loading)
+        assertNull(viewModel.state.value.error)
+        assertEquals("2026-11-30", viewModel.state.value.week)
+    }
+
+    @Test
     fun cachedDataIsEmittedBeforeBackgroundRefreshCompletes() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val refreshGate = CompletableDeferred<Unit>()
