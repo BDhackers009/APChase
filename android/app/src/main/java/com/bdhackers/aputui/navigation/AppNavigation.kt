@@ -52,6 +52,7 @@ import com.bdhackers.aputui.attendance.AttendanceScreen
 import com.bdhackers.aputui.attendance.AttendanceViewModel
 import com.bdhackers.aputui.auth.AuthApi
 import com.bdhackers.aputui.auth.AuthScreen
+import com.bdhackers.aputui.auth.authFailureText
 import com.bdhackers.aputui.exams.ExamsScreen
 import com.bdhackers.aputui.exams.ExamsViewModel
 import com.bdhackers.aputui.profile.ProfileQuickLookupViewModel
@@ -264,7 +265,7 @@ fun AppNavigation(
                                 navController.popBackStack()
                             } else {
                                 attendanceViewModel.signOut()
-                                authError = "Sign-in failed. Please try again."
+                                authError = authFailureText(requireNotNull(exchanged.exceptionOrNull()))
                             }
                             isExchanging = false
                         }

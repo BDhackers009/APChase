@@ -39,6 +39,14 @@ private sealed interface PageState {
 }
 
 private val redirectHosts = setOf("apspace.apu.edu.my", "www.apspace.apu.edu.my")
+private const val APU_DOMAIN = "apu.edu.my"
+
+/** Only APU pages over https may load in the sign-in WebView; anything else is blocked. */
+fun isAllowedAuthUrl(url: String): Boolean {
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+    val host = uri.host ?: return false
+    return uri.scheme == "https" && (host == APU_DOMAIN || host.endsWith("." + APU_DOMAIN))
+}
 
 const val APU_LOGIN_URL =
     "https://auth.apu.edu.my/login?endpoint=/attendance&redirect_url=https://apspace.apu.edu.my&app_name=apspace"
@@ -99,6 +107,7 @@ fun AuthScreen(
                             request: WebResourceRequest?,
                         ): Boolean {
                             val target = request?.url?.toString().orEmpty()
+                            if (!isAllowedAuthUrl(target)) return true
                             return handleAuthRedirect(target, onCode)
                         }
                     }
@@ -137,8 +146,7 @@ fun AuthScreen(
             }
             is PageState.Failed -> {
                 BoardNotice(
-                    message = "Couldn't load the APU sign-in page.",
-                    detail = page.detail,
+                    message = describeAuthFailure(AuthStep.PageLoad, safePageError(page.detail)),
                     tone = BoardTone.Alert,
                 )
                 BoardAction(

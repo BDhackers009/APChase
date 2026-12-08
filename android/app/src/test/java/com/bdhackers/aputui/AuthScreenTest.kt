@@ -4,6 +4,7 @@ import android.net.Uri
 import com.bdhackers.aputui.auth.APU_LOGIN_URL
 import com.bdhackers.aputui.auth.extractAuthCode
 import com.bdhackers.aputui.auth.handleAuthRedirect
+import com.bdhackers.aputui.auth.isAllowedAuthUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -44,6 +45,16 @@ class AuthScreenTest {
         assertEquals("https", uri.scheme)
         assertEquals("apspace.apu.edu.my", uri.getQueryParameter("redirect_url")?.let { Uri.parse(it).host })
         assertEquals("apspace", uri.getQueryParameter("app_name"))
+    }
+
+    @Test
+    fun onlyHttpsApuHostsMayLoadInTheSignInWebView() {
+        assertTrue(isAllowedAuthUrl("https://auth.apu.edu.my/login?endpoint=/attendance"))
+        assertTrue(isAllowedAuthUrl("https://apspace.apu.edu.my/?code=one"))
+        assertFalse(isAllowedAuthUrl("http://auth.apu.edu.my/login"))
+        assertFalse(isAllowedAuthUrl("https://evil.example/?code=stolen"))
+        assertFalse(isAllowedAuthUrl("https://evil-apu.edu.my/"))
+        assertFalse(isAllowedAuthUrl(""))
     }
 
     @Test
