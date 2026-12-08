@@ -187,6 +187,8 @@ fun AppNavigation(
                     onPreviousWeek = timetableViewModel::previousWeek,
                     onNextWeek = timetableViewModel::nextWeek,
                     onSelectDay = timetableViewModel::selectDay,
+                    onOpenRoom = timetableViewModel::openRoom,
+                    onCloseRoom = timetableViewModel::closeRoom,
                 )
             }
             composable(Route.Exams) {
