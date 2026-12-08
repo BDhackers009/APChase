@@ -257,6 +257,29 @@ class AttendanceScreenTest {
     }
 
     @Test
+    fun signedOutExpiredSessionSaysWhy() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AttendanceScreen(
+                    state = AttendanceUiState(
+                        signedIn = false,
+                        error = "Your session expired. Sign in again.",
+                    ),
+                    onSignIn = {},
+                    onToggleMock = {},
+                    onSignOut = {},
+                    onOtpChange = {},
+                    onSign = {},
+                    onRefresh = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Your session expired. Sign in again.").assertIsDisplayed()
+        composeRule.onNode(hasClickAction() and hasText("Sign in with APU")).assertIsDisplayed()
+    }
+
+    @Test
     fun refreshIsAvailableWhileSignedIn() {
         var refreshCalls = 0
         composeRule.setContent {

@@ -96,7 +96,9 @@ fun AttendanceScreen(
         )
 
         if (!state.signedIn) {
-            BoardNotice(message = "Sign in with your APU account to view attendance.")
+            BoardNotice(
+                message = state.error ?: "Sign in with your APU account to view attendance.",
+            )
             BoardAction(
                 label = "Sign in with APU",
                 onClick = onSignIn,
