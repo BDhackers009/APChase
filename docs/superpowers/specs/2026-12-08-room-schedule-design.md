@@ -34,7 +34,15 @@ Tapping a room in a Timetable class row should show that room's schedule for the
 - Empty room/day copy: 'No classes in this room for that day.'
 - Show a primary 'Show all classes' action in room mode that clears the room and restores the previous day filter.
 - Make the room an accessible 48dp click target with contentDescription 'Room <code> schedule'.
-- No network call on tap; if the cached campus snapshot is absent, show 'Room schedule unavailable offline. Refresh Timetable first.'
+- A tap calls campusSchedule(false), which fetches the campus file once if no cache exists. Show 'Loading room schedule...' and make it explicit in the design that this is a reuse of the existing endpoint, not a new request. If it fails, show 'Could not load the room schedule. Refresh Timetable first.'
+
+- Store `previousDay` in TimetableUiState so exiting room mode restores All or the previous weekday. In room mode show MON to SUN chips, not All, because `TimetableUiState.days` hides weekdays where the student has no classes.
+- If `state.week` is not the current week, badge the room-mode header as current-week campus data rather than silently showing this week's schedule under a different week label.
+- Parse `timeFromIso`/`timeToIso` as 24-hour times first, fall back to the 12-hour AM/PM fields, clamp to 07:00-21:30, advance the cursor with maxOf(cursor, end) and emit FREE rows only when the gap is positive.
+- Do not make blank, TBA, ONLINE, ONL* or VIRTUAL rooms clickable. Deduplicate trimmed case-insensitive room matches by (start, end, module).
+- Pin 'Show all classes' above the class list and bind BackHandler(enabled = state.room != null) to clear room mode instead of leaving Timetable.
+- Move the room out of BoardRow.trailing into a 48dp clickable chip with contentDescription 'Room <code> schedule'. Use a sealed row model so FREE rows have stable keys.
+- Title the room-mode header 'Room <code> · <Day>' and show the intake on each room-mode row so other groups' classes are not mistaken for the student's own.
 
 ## Left to the builder
 - DeepSeek V4.1 Flash 1017 writes the plan and implementation; hy4 flash reviews and device-verifies; subQ Savant reviews UI/security.
