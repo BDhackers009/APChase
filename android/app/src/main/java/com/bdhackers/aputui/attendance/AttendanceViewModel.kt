@@ -6,6 +6,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewModelScope
 import com.bdhackers.aputui.auth.AuthSession
+import com.bdhackers.aputui.auth.SessionExpiredException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -100,14 +101,34 @@ class AttendanceViewModel(
             } catch (failure: Exception) {
                 Result.failure(failure)
             }
+            val failure = result.exceptionOrNull()
+            if (failure is SessionExpiredException) {
+                expireSession(SignState.Error(SESSION_EXPIRED_MESSAGE))
+                return@launch
+            }
             _state.update { current ->
                 current.copy(
                     signState = result.fold(
                         onSuccess = { SignState.Success(it) },
-                        onFailure = { SignState.Error(it.message?.takeIf { text -> text.isNotBlank() } ?: "Couldn't sign attendance.") },
+                        onFailure = { SignState.Error(signErrorMessage(it.message)) },
                     ),
                 )
             }
+        }
+    }
+
+    private fun expireSession(signState: SignState = SignState.Idle) {
+        session.clear()
+        _state.update {
+            it.copy(
+                signedIn = false,
+                summary = null,
+                loading = false,
+                stale = false,
+                offline = false,
+                error = SESSION_EXPIRED_MESSAGE,
+                signState = signState,
+            )
         }
     }
 
@@ -137,6 +158,9 @@ class AttendanceViewModel(
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
+            } catch (expired: SessionExpiredException) {
+                expireSession()
+                return@launch
             } catch (_: Exception) {
                 _state.update { current ->
                     val hasData = current.summary != null
@@ -158,6 +182,7 @@ class AttendanceViewModel(
     companion object {
         private const val OTP_LENGTH = 3
         private const val MOCK_SIGN_DELAY_MS = 700L
+        private const val SESSION_EXPIRED_MESSAGE = "Your session expired. Sign in again."
 
         private fun isValidOtp(otp: String): Boolean =
             otp.length == OTP_LENGTH && otp.all { it.isDigit() }

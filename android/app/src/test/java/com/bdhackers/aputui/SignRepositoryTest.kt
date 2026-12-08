@@ -2,6 +2,7 @@ package com.bdhackers.aputui
 
 import com.bdhackers.aputui.auth.AuthSession
 import com.bdhackers.aputui.auth.HttpTransport
+import com.bdhackers.aputui.auth.SessionExpiredException
 import com.bdhackers.aputui.attendance.SignRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -51,6 +52,15 @@ class SignRepositoryTest {
     }
 
     @Test
+    fun unauthorizedSignIsReportedAsASessionExpiry() = runTest {
+        val transport = SignFakeTransport(failStatus = 401)
+
+        val result = SignRepository(signedInSession(), transport).sign("123")
+
+        assertTrue(result.exceptionOrNull() is SessionExpiredException)
+    }
+
+    @Test
     fun missingCredentialsFailWithoutANetworkCall() = runTest {
         val transport = SignFakeTransport()
         val session = AuthSession().apply { signIn("token-test", "user-test") }
@@ -71,6 +81,7 @@ private fun signedInSession(): AuthSession = AuthSession().apply {
 private class SignFakeTransport(
     private val postResult: String = "{\"data\":{\"updateAttendance\":{\"id\":\"1\",\"attendance\":\"Y\",\"classcode\":\"CLASS-1\"}}}",
     private val fail: Boolean = false,
+    private val failStatus: Int? = null,
 ) : HttpTransport {
     var url: String = ""
         private set
@@ -88,6 +99,7 @@ private class SignFakeTransport(
         this.url = url
         this.body = body
         this.headers = headers
+        failStatus?.let { throw IllegalStateException("HTTP " + it) }
         if (fail) throw IllegalStateException("HTTP 500")
         return postResult
     }

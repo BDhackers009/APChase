@@ -2,6 +2,7 @@ package com.bdhackers.aputui.attendance
 
 import com.bdhackers.aputui.auth.AuthSession
 import com.bdhackers.aputui.auth.HttpTransport
+import com.bdhackers.aputui.auth.wrapTransportFailure
 import org.json.JSONArray
 
 data class AttendanceRecord(
@@ -49,13 +50,20 @@ class AttendanceRepository(
 
     override fun cachedSummary(): AttendanceSummary? = cached?.copy(fromCache = true)
 
+    private suspend fun fetch(url: String, headers: Map<String, String>): String =
+        try {
+            transport.get(url, headers)
+        } catch (failure: Exception) {
+            throw wrapTransportFailure(failure)
+        }
+
     override suspend fun refreshSummary(): AttendanceSummary {
         val token = session.token
         if (token.isNullOrBlank()) throw IllegalStateException("Signed out")
         val headers = mapOf("Authorization" to "Bearer " + token)
-        val intake = firstIntake(transport.get(API_BASE + "/student/courses", headers))
+        val intake = firstIntake(fetch(API_BASE + "/student/courses", headers))
         if (intake.isBlank()) throw IllegalStateException("No intake available for this account")
-        val body = transport.get(API_BASE + "/student/attendance?intake=" + intake, headers)
+        val body = fetch(API_BASE + "/student/attendance?intake=" + intake, headers)
         val summary = buildSummary(parseAttendance(body)).copy(fromCache = false)
         cached = summary
         return summary

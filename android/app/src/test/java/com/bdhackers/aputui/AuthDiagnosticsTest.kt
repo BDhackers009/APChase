@@ -6,7 +6,10 @@ import com.bdhackers.aputui.auth.AuthSession
 import com.bdhackers.aputui.auth.AuthStep
 import com.bdhackers.aputui.auth.HttpTransport
 import com.bdhackers.aputui.auth.authFailureText
+import com.bdhackers.aputui.auth.SessionExpiredException
 import com.bdhackers.aputui.auth.describeAuthFailure
+import com.bdhackers.aputui.auth.isSessionExpired
+import com.bdhackers.aputui.auth.wrapTransportFailure
 import com.bdhackers.aputui.auth.safeFailureDetail
 import com.bdhackers.aputui.auth.safePageError
 import kotlinx.coroutines.test.runTest
@@ -88,6 +91,16 @@ class AuthDiagnosticsTest {
         assertEquals("HTTP 403", safeFailureDetail(IllegalStateException("HTTP 403")))
         assertEquals("IllegalStateException", safeFailureDetail(IllegalStateException("token-test")))
         assertEquals("IllegalStateException", safeFailureDetail(IllegalStateException("   ")))
+    }
+
+    @Test
+    fun unauthorizedTransportFailuresBecomeSessionExpiry() {
+        assertTrue(isSessionExpired(IllegalStateException("HTTP 401")))
+        assertTrue(isSessionExpired(IllegalStateException("HTTP 403")))
+        assertFalse(isSessionExpired(IllegalStateException("HTTP 500")))
+
+        assertTrue(wrapTransportFailure(IllegalStateException("HTTP 401")) is SessionExpiredException)
+        assertFalse(wrapTransportFailure(IllegalStateException("HTTP 500")) is SessionExpiredException)
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.bdhackers.aputui.attendance
 
 import com.bdhackers.aputui.auth.AuthSession
 import com.bdhackers.aputui.auth.HttpTransport
+import com.bdhackers.aputui.auth.wrapTransportFailure
 import org.json.JSONObject
 
 data class SignResult(
@@ -30,15 +31,19 @@ class SignRepository(
                 .put("variables", JSONObject().put("otp", otp))
                 .toString()
             val response = JSONObject(
-                transport.post(
-                    GRAPHQL_URL,
-                    payload,
-                    mapOf(
-                        "Content-Type" to "application/json",
-                        "Authorization" to "Bearer " + token,
-                        "x-api-key" to apiKey,
-                    ),
-                ),
+                try {
+                    transport.post(
+                        GRAPHQL_URL,
+                        payload,
+                        mapOf(
+                            "Content-Type" to "application/json",
+                            "Authorization" to "Bearer " + token,
+                            "x-api-key" to apiKey,
+                        ),
+                    )
+                } catch (failure: Exception) {
+                    throw wrapTransportFailure(failure)
+                },
             )
 
             val errors = response.optJSONArray("errors")

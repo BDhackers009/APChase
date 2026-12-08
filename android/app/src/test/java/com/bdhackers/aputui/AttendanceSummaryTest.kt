@@ -1,9 +1,15 @@
 package com.bdhackers.aputui
 
+import com.bdhackers.aputui.attendance.AttendanceRepository
 import com.bdhackers.aputui.attendance.buildSummary
 import com.bdhackers.aputui.attendance.parseAttendance
+import com.bdhackers.aputui.auth.AuthSession
+import com.bdhackers.aputui.auth.HttpTransport
+import com.bdhackers.aputui.auth.SessionExpiredException
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AttendanceSummaryTest {
@@ -32,6 +38,27 @@ class AttendanceSummaryTest {
         assertEquals(100, summary.semesters.first().subjects.first { it.module == "B" }.percent)
         assertEquals(85.7, summary.semesters.first().percent!!, 0.05)
         assertEquals(85.7, summary.overallPercent!!, 0.05)
+    }
+
+    @Test
+    fun unauthorizedSummaryRefreshIsReportedAsASessionExpiry() = runTest {
+        val transport = object : HttpTransport {
+            override suspend fun get(url: String, headers: Map<String, String>): String =
+                throw IllegalStateException("HTTP 403")
+
+            override suspend fun post(
+                url: String,
+                body: String,
+                headers: Map<String, String>,
+            ): String = error("not used")
+        }
+        val session = AuthSession().apply { signIn("token-test", "user-test") }
+
+        val failure = runCatching {
+            AttendanceRepository(session, transport).refreshSummary()
+        }.exceptionOrNull()
+
+        assertTrue(failure is SessionExpiredException)
     }
 
     @Test

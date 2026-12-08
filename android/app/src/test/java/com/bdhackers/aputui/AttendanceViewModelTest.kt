@@ -8,6 +8,7 @@ import com.bdhackers.aputui.attendance.AttendanceViewModel
 import com.bdhackers.aputui.attendance.SignState
 import com.bdhackers.aputui.attendance.buildSummary
 import com.bdhackers.aputui.auth.AuthSession
+import com.bdhackers.aputui.auth.SessionExpiredException
 import com.bdhackers.aputui.auth.SessionStore
 import com.bdhackers.aputui.auth.StoredSession
 import kotlinx.coroutines.CompletableDeferred
@@ -170,6 +171,75 @@ class AttendanceViewModelTest {
     }
 
     @Test
+    fun recordExistErrorBecomesGuidance() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val signer = AttendanceSigner {
+            Result.failure(IllegalStateException("GraphQL error: Record exist"))
+        }
+        val viewModel = AttendanceViewModel(
+            successSource,
+            signer,
+            signedInSession(),
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+
+        viewModel.sign("123")
+        advanceUntilIdle()
+
+        assertEquals(
+            SignState.Error("Attendance was already marked for this class."),
+            viewModel.state.value.signState,
+        )
+    }
+
+    @Test
+    fun sessionExpiryOnRefreshSignsOutAndAsksForSignIn() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = FakeSource(cached = null, failWith = SessionExpiredException())
+        val session = signedInSession()
+        val viewModel = AttendanceViewModel(
+            source,
+            successSigner,
+            session,
+            StandardTestDispatcher(testScheduler),
+        )
+
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.signedIn)
+        assertFalse(session.isSignedIn)
+        assertNull(viewModel.state.value.summary)
+        assertEquals("Your session expired. Sign in again.", viewModel.state.value.error)
+        assertFalse(viewModel.state.value.offline)
+    }
+
+    @Test
+    fun sessionExpiryOnSignSignsOutAndAsksForSignIn() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val signer = AttendanceSigner { Result.failure(SessionExpiredException()) }
+        val session = signedInSession()
+        val viewModel = AttendanceViewModel(
+            successSource,
+            signer,
+            session,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+
+        viewModel.sign("123")
+        advanceUntilIdle()
+
+        assertFalse(session.isSignedIn)
+        assertFalse(viewModel.state.value.signedIn)
+        assertNull(viewModel.state.value.summary)
+        assertEquals(
+            SignState.Error("Your session expired. Sign in again."),
+            viewModel.state.value.signState,
+        )
+    }
+
+    @Test
     fun restoredSessionShowsAttendanceWithoutSigningIn() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val session = AuthSession(
@@ -247,6 +317,7 @@ private class FakeSource(
     private val fresh: AttendanceSummary = freshSummary,
     private val gate: CompletableDeferred<Unit>? = null,
     private val fail: Boolean = false,
+    private val failWith: Exception? = null,
 ) : AttendanceSource {
     var refreshCalls = 0
         private set
@@ -255,6 +326,7 @@ private class FakeSource(
 
     override suspend fun refreshSummary(): AttendanceSummary {
         refreshCalls += 1
+        failWith?.let { throw it }
         if (fail) throw IllegalStateException("network")
         gate?.await()
         return fresh
