@@ -3,12 +3,12 @@ package com.bdhackers.aputui.auth
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import java.io.ByteArrayInputStream
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,11 +36,40 @@ import com.bdhackers.aputui.ui.theme.BoardProgress
 import com.bdhackers.aputui.ui.theme.BoardTitle
 import com.bdhackers.aputui.ui.theme.BoardTone
 import com.bdhackers.aputui.ui.theme.boardPalette
+import java.io.ByteArrayInputStream
+import kotlinx.coroutines.delay
 
-private sealed interface PageState {
-    object Loading : PageState
-    object Ready : PageState
-    object Failed : PageState
+internal enum class AuthPageStatus { Loading, Ready, Failed, TimedOut }
+
+/**
+ * The sign-in page state as a value, so the timeout and retry transitions are testable
+ * without a WebView. Snapshot state in the screen wraps this; every transition is pure.
+ */
+internal data class AuthPageState(
+    val status: AuthPageStatus = AuthPageStatus.Loading,
+    val attempt: Int = 0,
+) {
+    fun started(): AuthPageState = copy(status = AuthPageStatus.Loading)
+
+    fun finished(): AuthPageState = copy(status = AuthPageStatus.Ready)
+
+    fun failed(): AuthPageState = copy(status = AuthPageStatus.Failed)
+
+    fun timedOut(): AuthPageState =
+        if (status == AuthPageStatus.Loading) copy(status = AuthPageStatus.TimedOut) else this
+
+    /** A retry rebuilds the WebView, which clears a blank or crashed renderer. */
+    fun retry(): AuthPageState = AuthPageState(status = AuthPageStatus.Loading, attempt = attempt + 1)
+}
+
+internal const val AUTH_TIMED_OUT_MESSAGE =
+    "APU sign-in didn't load. Check your connection and try again."
+private const val AUTH_TIMEOUT_MILLIS = 20_000L
+
+internal fun authPageFailureText(status: AuthPageStatus): String = when (status) {
+    AuthPageStatus.TimedOut -> AUTH_TIMED_OUT_MESSAGE
+    AuthPageStatus.Failed -> describeAuthFailure(AuthStep.PageLoad)
+    else -> ""
 }
 
 private val redirectHosts = setOf("apspace.apu.edu.my", "www.apspace.apu.edu.my")
@@ -73,120 +104,137 @@ fun handleAuthRedirect(url: String, onCode: (String) -> Unit): Boolean {
 }
 
 @Composable
+internal fun AuthPageNotice(message: String, onRetry: () -> Unit) {
+    BoardNotice(message = message, tone = BoardTone.Alert)
+    BoardAction(label = "Retry", onClick = onRetry)
+}
+
+@Composable
 fun AuthScreen(
     onCode: (String) -> Unit,
     onCancel: () -> Unit,
     loginUrl: String = APU_LOGIN_URL,
     error: String? = null,
     busy: Boolean = false,
+    timeoutMillis: Long = AUTH_TIMEOUT_MILLIS,
 ) {
     val palette = boardPalette()
-    var pageState by remember { mutableStateOf<PageState>(PageState.Loading) }
-    val webView = remember { mutableStateOf<WebView?>(null) }
+    var page by remember { mutableStateOf(AuthPageState()) }
+
+    // A page that never reports back must not leave the screen blank forever.
+    LaunchedEffect(page.attempt, page.status) {
+        if (page.status != AuthPageStatus.Loading) return@LaunchedEffect
+        delay(timeoutMillis)
+        page = page.timedOut()
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { context: Context ->
-                WebView(context).apply {
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.javaScriptCanOpenWindowsAutomatically = false
-                    webViewClient = object : WebViewClient() {
-                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                            if (shouldBlockAuthUrl(url)) {
-                                view?.stopLoading()
-                                pageState = PageState.Failed
-                            } else {
-                                pageState = PageState.Loading
+        key(page.attempt) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { context: Context ->
+                    WebView(context).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.javaScriptCanOpenWindowsAutomatically = false
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                page = if (shouldBlockAuthUrl(url)) {
+                                    view?.stopLoading()
+                                    page.failed()
+                                } else {
+                                    page.started()
+                                }
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                if (url != null && !shouldBlockAuthUrl(url)) {
+                                    page = page.finished()
+                                }
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?,
+                            ) {
+                                if (request?.isForMainFrame == true) {
+                                    page = page.failed()
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?,
+                            ): Boolean {
+                                // The renderer died; the Retry action rebuilds the WebView.
+                                page = page.failed()
+                                return true
+                            }
+
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): Boolean {
+                                val target = request?.url?.toString().orEmpty()
+                                if (shouldBlockAuthUrl(target)) return true
+                                return handleAuthRedirect(target, onCode)
+                            }
+
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): WebResourceResponse? {
+                                val target = request?.url?.toString()
+                                if (!shouldBlockAuthUrl(target)) return null
+                                return WebResourceResponse(
+                                    "text/plain",
+                                    "utf-8",
+                                    ByteArrayInputStream(ByteArray(0)),
+                                )
                             }
                         }
-
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            if (pageState is PageState.Loading) pageState = PageState.Ready
-                        }
-
-                        override fun onReceivedError(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                            error: WebResourceError?,
-                        ) {
-                            if (request?.isForMainFrame == true) {
-                                pageState = PageState.Failed
-                            }
-                        }
-
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): Boolean {
-                            val target = request?.url?.toString().orEmpty()
-                            if (shouldBlockAuthUrl(target)) return true
-                            return handleAuthRedirect(target, onCode)
-                        }
-
-                        override fun shouldInterceptRequest(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                        ): WebResourceResponse? {
-                            val target = request?.url?.toString()
-                            if (!shouldBlockAuthUrl(target)) return null
-                            return WebResourceResponse(
-                                "text/plain",
-                                "utf-8",
-                                ByteArrayInputStream(ByteArray(0)),
-                            )
-                        }
+                        loadUrl(loginUrl)
                     }
-                    loadUrl(loginUrl)
-                }.also { webView.value = it }
-            },
-            update = {},
-        )
+                },
+                update = {},
+            )
+        }
         Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "APU sign in",
-                style = BoardTitle,
-                color = palette.ink,
-                modifier = Modifier.weight(1f),
-            )
-            BoardAction(
-                label = "Cancel",
-                onClick = onCancel,
-                variant = BoardActionVariant.Quiet,
-                enabled = !busy,
-            )
-        }
-
-        if (busy) {
-            BoardProgress(description = "Signing you in")
-            Text(text = "Signing you in...", style = BoardBody, color = palette.muted)
-        }
-        when (pageState) {
-            PageState.Loading -> {
-                BoardProgress(description = "Loading APU sign in")
-                Text(text = "Loading APU sign in...", style = BoardBody, color = palette.muted)
-            }
-            PageState.Failed -> {
-                BoardNotice(
-                    message = describeAuthFailure(AuthStep.PageLoad),
-                    tone = BoardTone.Alert,
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "APU sign in",
+                    style = BoardTitle,
+                    color = palette.ink,
+                    modifier = Modifier.weight(1f),
                 )
                 BoardAction(
-                    label = "Retry",
-                    onClick = {
-                        pageState = PageState.Loading
-                        webView.value?.reload()
-                    },
+                    label = "Cancel",
+                    onClick = onCancel,
+                    variant = BoardActionVariant.Quiet,
+                    enabled = !busy,
                 )
             }
-            PageState.Ready -> Unit
-        }
-        error?.let { BoardNotice(message = it, tone = BoardTone.Alert) }
+
+            if (busy) {
+                BoardProgress(description = "Signing you in")
+                Text(text = "Signing you in...", style = BoardBody, color = palette.muted)
+            }
+            when (page.status) {
+                AuthPageStatus.Loading -> {
+                    BoardProgress(description = "Loading APU sign in")
+                    Text(text = "Loading APU sign in...", style = BoardBody, color = palette.muted)
+                }
+                AuthPageStatus.Ready -> Unit
+                AuthPageStatus.Failed, AuthPageStatus.TimedOut -> AuthPageNotice(
+                    message = authPageFailureText(page.status),
+                    onRetry = { page = page.retry() },
+                )
+            }
+            error?.let { BoardNotice(message = it, tone = BoardTone.Alert) }
 
             Spacer(modifier = Modifier.weight(1f))
         }

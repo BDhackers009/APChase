@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -40,7 +41,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -94,14 +94,18 @@ private object Route {
 
 private data class PrimaryDestination(val route: String, val label: String)
 
+// Short labels so six tabs stay readable on a narrow screen at large text sizes.
 private val primaryDestinations = listOf(
     PrimaryDestination(Route.Today, "Today"),
-    PrimaryDestination(Route.Timetable, "Timetable"),
+    PrimaryDestination(Route.Timetable, "Time"),
     PrimaryDestination(Route.Exams, "Exams"),
     PrimaryDestination(Route.Rooms, "Rooms"),
     PrimaryDestination(Route.Profile, "Profile"),
-    PrimaryDestination(Route.Attendance, "Attendance"),
+    PrimaryDestination(Route.Attendance, "Attend"),
 )
+
+/** The tab strip does not grow with the system font scale; its labels must stay on one line. */
+private const val MAX_TAB_LABEL_SCALE = 1.25f
 
 @Composable
 fun AppNavigation(
@@ -311,8 +315,12 @@ fun AppNavigation(
 }
 
 @Composable
-private fun PrimaryNavigation(currentRoute: String?, navController: NavHostController) {
+internal fun PrimaryNavigation(currentRoute: String?, navController: NavHostController) {
     val palette = boardPalette()
+    val density = LocalDensity.current
+    val labelSize = with(density) {
+        (11.dp * density.fontScale.coerceAtMost(MAX_TAB_LABEL_SCALE)).toSp()
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -344,7 +352,7 @@ private fun PrimaryNavigation(currentRoute: String?, navController: NavHostContr
                 )
                 Text(
                     text = destination.label,
-                    style = BoardLabel.copy(fontSize = 11.sp),
+                    style = BoardLabel.copy(fontSize = labelSize),
                     color = if (selected) palette.ink else palette.muted,
                     textAlign = TextAlign.Center,
                     maxLines = 2,

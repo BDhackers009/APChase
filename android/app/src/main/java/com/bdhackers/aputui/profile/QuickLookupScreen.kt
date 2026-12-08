@@ -211,7 +211,7 @@ private fun LookupResult(
     if (identity.group.isBlank()) {
         BoardNotice(
             message = "Group is unknown for this intake.",
-            detail = "Classes are matched by intake code only.",
+            detail = "Classes and exams are matched by intake code only.",
             tone = BoardTone.Caution,
         )
     }
@@ -360,7 +360,12 @@ private fun ExamsResult(state: QuickLookupUiState) {
         LookupExamFilter.Unknown -> state.unknownExams
     }
     if (exams.isEmpty()) {
-        BoardEmpty("No exams in this group.")
+        val anyExams = state.upcomingExams.isNotEmpty() ||
+            state.pastExams.isNotEmpty() ||
+            state.unknownExams.isNotEmpty()
+        BoardEmpty(
+            if (anyExams) "No exams in this group." else "No exams published for this intake.",
+        )
     } else {
         exams.forEach { exam -> ExamRow(exam) }
     }

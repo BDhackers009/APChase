@@ -6,8 +6,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.bdhackers.aputui.auth.APU_LOGIN_URL
+import com.bdhackers.aputui.auth.AUTH_TIMED_OUT_MESSAGE
+import com.bdhackers.aputui.auth.AuthPageNotice
 import com.bdhackers.aputui.auth.AuthScreen
+import com.bdhackers.aputui.auth.authPageFailureText
+import com.bdhackers.aputui.auth.AuthPageStatus
 import com.bdhackers.aputui.auth.extractAuthCode
 import com.bdhackers.aputui.auth.handleAuthRedirect
 import com.bdhackers.aputui.auth.isAllowedAuthUrl
@@ -44,6 +49,44 @@ class AuthScreenTest {
         composeRule.onNodeWithText("APU did not accept the sign-in. Try again.").assertIsDisplayed()
         composeRule.onAllNodesWithText("HTTP", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("Exception", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun thePageFailureNoticeOffersRetry() {
+        var retries = 0
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AuthPageNotice(
+                    message = authPageFailureText(AuthPageStatus.TimedOut),
+                    onRetry = { retries += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText(AUTH_TIMED_OUT_MESSAGE).assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").performClick()
+
+        assertEquals(1, retries)
+    }
+
+    @Test
+    fun aPageThatNeverLoadsShowsAPlainTimeoutWithRetry() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AuthScreen(
+                    onCode = {},
+                    onCancel = {},
+                    timeoutMillis = 50L,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText(AUTH_TIMED_OUT_MESSAGE)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.onNodeWithText("Retry").assertIsDisplayed()
     }
 
     @Test

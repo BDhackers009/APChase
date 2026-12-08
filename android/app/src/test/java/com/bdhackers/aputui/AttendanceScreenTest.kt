@@ -70,13 +70,12 @@ class AttendanceScreenTest {
         composeRule.onNodeWithText("90.0%").assertIsDisplayed()
         composeRule.onNodeWithText("Overall attendance").assertIsDisplayed()
         composeRule.onNodeWithText("Semester 1").assertIsDisplayed()
-        composeRule.onNodeWithText("TEST101").assertIsDisplayed()
         composeRule.onNodeWithText("Synthetic attendance subject").assertIsDisplayed()
-        composeRule.onAllNodesWithText("80.0%").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText("8/10 classes · 80.0%").assertIsDisplayed()
     }
 
     @Test
-    fun subjectNamesAreBodyTextWhileModuleCodesStayMono() {
+    fun summaryRowsShowOnlyTheResolvedSubjectName() {
         composeRule.setContent {
             ApuCompanionTheme {
                 AttendanceScreen(
@@ -91,15 +90,61 @@ class AttendanceScreenTest {
             }
         }
 
+        composeRule.onNodeWithText("Synthetic attendance subject").assertIsDisplayed()
+        composeRule.onAllNodesWithText("TEST101").assertCountEquals(0)
+        composeRule.onAllNodesWithText("TEST201").assertCountEquals(0)
+
         val subjectStyles = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithText("Synthetic attendance subject")
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(subjectStyles) }
         assertNotEquals(FontFamily.Monospace, subjectStyles.first().layoutInput.style.fontFamily)
+    }
 
-        val moduleStyles = mutableListOf<TextLayoutResult>()
-        composeRule.onNodeWithText("TEST101")
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(moduleStyles) }
-        assertEquals(FontFamily.Monospace, moduleStyles.first().layoutInput.style.fontFamily)
+    @Test
+    fun aSubjectWithoutANameIsNotShownAsACode() {
+        val codeOnly = buildSummary(
+            listOf(AttendanceRecord("1", "CT026-3-2-HCI", "CT026-3-2-HCI", 10, 2)),
+        )
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AttendanceScreen(
+                    state = loadedState.copy(summary = codeOnly),
+                    onSignIn = {},
+                    onToggleMock = {},
+                    onSignOut = {},
+                    onOtpChange = {},
+                    onSign = {},
+                    onRefresh = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Subject name unavailable").assertIsDisplayed()
+        composeRule.onAllNodesWithText("CT026-3-2-HCI").assertCountEquals(0)
+    }
+
+    @Test
+    fun everyPercentageUsesOneDecimal() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AttendanceScreen(
+                    state = loadedState,
+                    onSignIn = {},
+                    onToggleMock = {},
+                    onSignOut = {},
+                    onOtpChange = {},
+                    onSign = {},
+                    onRefresh = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("80.0%").assertIsDisplayed()
+        composeRule.onNodeWithText("8/10 classes · 80.0%").assertIsDisplayed()
+        composeRule.onNodeWithText("100.0%").assertIsDisplayed()
+        composeRule.onNodeWithText("5/5 classes · 100.0%").assertIsDisplayed()
+        composeRule.onAllNodesWithText("80%", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("100%", substring = true).assertCountEquals(0)
     }
 
     @Test

@@ -132,6 +132,102 @@ class QuickLookupScreenTest {
     }
 
     @Test
+    fun anIntakeWithoutAGroupSaysExamsFollowTheIntakeCode() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                QuickLookupScreen(
+                    state = resultState.copy(
+                        identity = QuickLookupIdentity(null, "INTAKE-B", ""),
+                    ),
+                    onQueryChange = {},
+                    onLookup = {},
+                    onSelectIntake = {},
+                    onPreviousWeek = {},
+                    onNextWeek = {},
+                    onSelectDay = {},
+                    onSection = {},
+                    onReload = {},
+                    onSaveIntake = {},
+                    onUseIntake = {},
+                    onRemoveIntake = {},
+                    onClearSavedIntakes = {},
+                    onClear = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Group is unknown for this intake.").assertIsDisplayed()
+        composeRule.onNodeWithText("Classes and exams are matched by intake code only.")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun anIntakeWithNoExamsSaysNoneArePublished() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                QuickLookupScreen(
+                    state = resultState.copy(
+                        section = LookupSection.Exams,
+                        upcomingExams = emptyList(),
+                        pastExams = emptyList(),
+                        unknownExams = emptyList(),
+                    ),
+                    onQueryChange = {},
+                    onLookup = {},
+                    onSelectIntake = {},
+                    onPreviousWeek = {},
+                    onNextWeek = {},
+                    onSelectDay = {},
+                    onSection = {},
+                    onReload = {},
+                    onSaveIntake = {},
+                    onUseIntake = {},
+                    onRemoveIntake = {},
+                    onClearSavedIntakes = {},
+                    onClear = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("No exams published for this intake.").assertIsDisplayed()
+        composeRule.onAllNodesWithText("No exams in this group.").assertCountEquals(0)
+    }
+
+    @Test
+    fun anEmptyFilterGroupStillSaysNoExamsInThisGroup() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                QuickLookupScreen(
+                    state = resultState.copy(
+                        section = LookupSection.Exams,
+                        upcomingExams = emptyList(),
+                        pastExams = resultState.upcomingExams,
+                        unknownExams = emptyList(),
+                    ),
+                    onQueryChange = {},
+                    onLookup = {},
+                    onSelectIntake = {},
+                    onPreviousWeek = {},
+                    onNextWeek = {},
+                    onSelectDay = {},
+                    onSection = {},
+                    onReload = {},
+                    onSaveIntake = {},
+                    onUseIntake = {},
+                    onRemoveIntake = {},
+                    onClearSavedIntakes = {},
+                    onClear = {},
+                )
+            }
+        }
+
+        composeRule.onNode(hasClickAction() and hasText("Upcoming")).performClick()
+
+        composeRule.onNodeWithText("No exams in this group.").assertIsDisplayed()
+        composeRule.onAllNodesWithText("No exams published for this intake.").assertCountEquals(0)
+    }
+
+    @Test
     fun doneClearsThePreview() {
         var clears = 0
         composeRule.setContent {

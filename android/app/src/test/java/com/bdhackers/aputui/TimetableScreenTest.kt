@@ -9,8 +9,11 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.engine.TimetableClass
@@ -20,6 +23,7 @@ import com.bdhackers.aputui.schedule.TimetableUiState
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
 import java.time.OffsetDateTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -120,6 +124,38 @@ class TimetableScreenTest {
         render(populatedState.copy(loading = true))
 
         composeRule.onNodeWithContentDescription("Refreshing timetable").assertIsDisplayed()
+    }
+
+    @Test
+    fun dayFiltersWrapWithinTheScreenAtTwoTimesFontScale() {
+        val week = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+            .mapIndexed { index, day -> mondayClass.copy(module = "TEST90" + index, weekday = day) }
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    TimetableScreen(
+                        state = populatedState.copy(classes = week),
+                        onRefresh = {},
+                        onPreviousWeek = {},
+                        onNextWeek = {},
+                        onSelectDay = {},
+                        now = now,
+                    )
+                }
+            }
+        }
+
+        val rootRight = composeRule.onRoot().getUnclippedBoundsInRoot().right.value
+        listOf("Sat", "Sun").forEach { label ->
+            val node = composeRule.onNodeWithText(label)
+            assertTrue(
+                label + " should wrap inside the screen instead of scrolling sideways",
+                node.getUnclippedBoundsInRoot().right.value <= rootRight + 1f,
+            )
+            node.assertIsDisplayed()
+        }
     }
 
     @Test

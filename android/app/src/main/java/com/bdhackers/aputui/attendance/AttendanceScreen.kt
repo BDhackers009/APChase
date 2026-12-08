@@ -12,8 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -56,7 +56,6 @@ import com.bdhackers.aputui.ui.theme.BoardDisplay
 import com.bdhackers.aputui.ui.theme.BoardEmpty
 import com.bdhackers.aputui.ui.theme.BoardHeader
 import com.bdhackers.aputui.ui.theme.BoardLabel
-import com.bdhackers.aputui.ui.theme.BoardMono
 import com.bdhackers.aputui.ui.theme.BoardNotice
 import com.bdhackers.aputui.ui.theme.BoardProgress
 import com.bdhackers.aputui.ui.theme.BoardRule
@@ -239,31 +238,19 @@ private fun SummaryContent(summary: AttendanceSummary) {
 @Composable
 private fun SummarySubjectRow(subject: SubjectSummary) {
     val palette = boardPalette()
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 9.dp),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+        Text(text = subject.displayName(), style = BoardBody, color = palette.ink)
         Text(
-            text = subject.module,
-            style = BoardMono,
+            text = (subject.totalClasses - subject.absent).toString() + "/" +
+                subject.totalClasses.toString() + " classes · " + percentLabel(subject.percent),
+            style = BoardLabel,
             color = palette.muted,
-            modifier = Modifier.widthIn(min = 64.dp),
         )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(text = subject.subject, style = BoardBody, color = palette.ink)
-            Text(
-                text = (subject.totalClasses - subject.absent).toString() + "/" +
-                    subject.totalClasses.toString() + " classes · " + percentLabel(subject.percent),
-                style = BoardLabel,
-                color = palette.muted,
-            )
-        }
     }
     BoardRule()
 }
@@ -406,7 +393,12 @@ private fun OtpFields(
     }
 }
 
-private fun percentLabel(value: Int?): String = value?.let { it.toString() + "%" } ?: "—"
+/** The server sometimes has only a module code; a code is never shown as the subject name. */
+private fun SubjectSummary.displayName(): String =
+    subject.takeIf { it.isNotBlank() && !it.equals(module, ignoreCase = true) }
+        ?: "Subject name unavailable"
+
+private fun percentLabel(value: Int?): String = percentExactLabel(value?.toDouble())
 
 private fun percentExactLabel(value: Double?): String =
     value?.let { String.format(java.util.Locale.ENGLISH, "%.1f%%", it) } ?: "—"

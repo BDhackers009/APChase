@@ -12,8 +12,11 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.engine.RoomAvailability
@@ -22,6 +25,7 @@ import com.bdhackers.aputui.rooms.RoomsScreen
 import com.bdhackers.aputui.rooms.RoomsUiState
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -185,6 +189,38 @@ class RoomsScreenTest {
         }
 
         composeRule.onNodeWithText("Loading rooms...").assertIsDisplayed()
+    }
+
+    @Test
+    fun filterChipsWrapWithinTheScreenAtTwoTimesFontScale() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    RoomsScreen(
+                        state = populatedState,
+                        onDayChange = {},
+                        onBlockChange = {},
+                        onDurationChange = {},
+                        onQueryChange = {},
+                        onSelectRoom = {},
+                        onClearSelection = {},
+                        onRefresh = {},
+                    )
+                }
+            }
+        }
+
+        val rootRight = composeRule.onRoot().getUnclippedBoundsInRoot().right.value
+        listOf("Auditorium", "Rest of day").forEach { label ->
+            val node = composeRule.onNodeWithText(label)
+            assertTrue(
+                label + " should wrap inside the screen instead of scrolling sideways",
+                node.getUnclippedBoundsInRoot().right.value <= rootRight + 1f,
+            )
+            node.performScrollTo().assertIsDisplayed()
+        }
     }
 
     @Test
