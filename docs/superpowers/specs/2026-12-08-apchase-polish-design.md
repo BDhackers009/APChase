@@ -10,6 +10,7 @@ APChase works for the owner's account, but three things stop it being usable by 
 - Render sign results in plain language: subject, date, time, class type.
 - Translate known server errors into guidance a student can act on.
 - Keep public tabs usable signed out; keep sign independent of summary.
+- After a successful sign, refresh the attendance summary so the new percentage appears without a manual refresh.
 
 ## Non-goals
 - No fees, APCard, payments, location changes, iConsult or attendance coercion.
@@ -37,6 +38,7 @@ The human partner chose 1 and approved Keystore-backed session storage, relaxing
 - Session: AuthSession is backed by EncryptedSharedPreferences with a master key in Android Keystore. Token, API key and user id are restored on app start and wiped on Sign out. Nothing is logged.
 - Auth diagnostics: the auth route reports which step failed (token exchange, API key, page load) with a safe exception class or HTTP status, never a response body or code. Host validation on the redirect stays.
 - Profile View: opens the existing Quick Lookup screen with that intake code and loads its timetable and exams. The fake preview that copies the saved group onto another intake is removed.
+- Summary freshness: a successful sign invalidates the cached summary and triggers a refresh; the sign action itself still never waits on the summary.
 - Sign result: parse INTAKE___MODULE___DATE into a module label, prefer the subject name from the attendance summary when available, format the date as 7 Dec 2026, and show time in 24-hour form. Record exist becomes 'Attendance was already marked for this class.' Invalid OTP asks for a fresh code.
 - Typography and colour: Board body 15sp, labels 12sp, codes in mono only where a code is genuinely the content. Hairline rules stay visible in both themes. No decorative icons or emoji.
 - Test sign: the debug toggle stays labelled as a test control and is absent from release builds.
