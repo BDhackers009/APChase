@@ -2,6 +2,7 @@ package com.bdhackers.aputui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -11,7 +12,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import com.bdhackers.aputui.profile.ProfileQuickLookupUiState
 import com.bdhackers.aputui.profile.ProfileScreen
 import com.bdhackers.aputui.profile.ProfileUiState
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
@@ -35,13 +35,8 @@ class ProfileScreenTest {
             ApuCompanionTheme {
                 ProfileScreen(
                     state = savedProfile,
-                    lookupState = ProfileQuickLookupUiState(
-                        savedIntake = "INTAKE-NEW",
-                        savedGroup = "GROUP-TEST",
-                    ),
                     onLookupIntake = { selected = it },
                     onQuickLookup = {},
-                    onReturnToProfile = {},
                     onRetry = {},
                 )
             }
@@ -60,31 +55,25 @@ class ProfileScreenTest {
     }
 
     @Test
-    fun activeQuickLookupShowsUnverifiedWarningAndReturnAction() {
-        var returns = 0
+    fun viewOpensTheIntakeWithoutShowingAPreview() {
+        var selected: String? = null
         composeRule.setContent {
             ApuCompanionTheme {
                 ProfileScreen(
                     state = savedProfile,
-                    lookupState = ProfileQuickLookupUiState(
-                        savedIntake = "INTAKE-NEW",
-                        savedGroup = "GROUP-TEST",
-                        activeIntake = "INTAKE-OLD",
-                        activeGroup = "GROUP-TEST",
-                    ),
-                    onLookupIntake = {},
+                    onLookupIntake = { selected = it },
                     onQuickLookup = {},
-                    onReturnToProfile = { returns += 1 },
                     onRetry = {},
                 )
             }
         }
 
-        composeRule.onNodeWithText("Quick lookup").assertIsDisplayed()
-        composeRule.onNodeWithText("Historical intake group behavior is unverified.").assertIsDisplayed()
-        composeRule.onAllNodesWithText("INTAKE-OLD").onFirst().assertIsDisplayed()
-        composeRule.onNodeWithText("Return to profile").performClick()
-        assertEquals(1, returns)
+        composeRule.onAllNodesWithText("View").onFirst().performClick()
+
+        assertEquals("INTAKE-OLD", selected)
+        composeRule.onAllNodesWithText("Quick lookup").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Historical intake group behavior is unverified.")
+            .assertCountEquals(0)
     }
 
     @Test
@@ -97,10 +86,8 @@ class ProfileScreenTest {
                         availableIntakes = emptyList(),
                         loadError = "Couldn't load your profile. Try again.",
                     ),
-                    lookupState = ProfileQuickLookupUiState(),
                     onLookupIntake = {},
                     onQuickLookup = {},
-                    onReturnToProfile = {},
                     onRetry = { retries += 1 },
                 )
             }
@@ -113,33 +100,6 @@ class ProfileScreenTest {
     }
 
     @Test
-    fun increasedFontScaleKeepsIntakeAndReturnTargetsAtLeast48Dp() {
-        composeRule.setContent {
-            CompositionLocalProvider(
-                LocalDensity provides Density(LocalDensity.current.density, 2f),
-            ) {
-                ApuCompanionTheme {
-                    ProfileScreen(
-                        state = savedProfile,
-                        lookupState = ProfileQuickLookupUiState(
-                            savedIntake = "INTAKE-NEW",
-                            savedGroup = "GROUP-TEST",
-                            activeIntake = "INTAKE-OLD",
-                            activeGroup = "GROUP-TEST",
-                        ),
-                        onLookupIntake = {},
-                        onQuickLookup = {},
-                        onReturnToProfile = {},
-                        onRetry = {},
-                    )
-                }
-            }
-        }
-
-        composeRule.onNodeWithText("Return to profile").assertHeightIsAtLeast(48.dp)
-    }
-
-    @Test
     fun increasedFontScaleKeepsIntakeActionAtLeast48Dp() {
         composeRule.setContent {
             CompositionLocalProvider(
@@ -148,13 +108,8 @@ class ProfileScreenTest {
                 ApuCompanionTheme {
                     ProfileScreen(
                         state = savedProfile.copy(availableIntakes = listOf("INTAKE-OLD")),
-                        lookupState = ProfileQuickLookupUiState(
-                            savedIntake = "INTAKE-NEW",
-                            savedGroup = "GROUP-TEST",
-                        ),
                         onLookupIntake = {},
                         onQuickLookup = {},
-                        onReturnToProfile = {},
                         onRetry = {},
                     )
                 }

@@ -15,6 +15,7 @@ import com.bdhackers.aputui.engine.RoomAvailability
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.engine.TimetableSnapshot
 import com.bdhackers.aputui.profile.LookupSection
+import com.bdhackers.aputui.profile.QuickLookupIdentity
 import com.bdhackers.aputui.profile.QuickLookupViewModel
 import com.bdhackers.aputui.profile.SavedIntake
 import com.bdhackers.aputui.profile.SavedLookupStore
@@ -99,6 +100,63 @@ class QuickLookupViewModelTest {
         assertEquals(listOf("UCFF2511CT"), repository.examQueries)
         assertEquals(1, repository.campusCalls)
         assertEquals(0, repository.saveConfigCalls)
+    }
+
+    @Test
+    fun openIntakeLoadsWithoutASavedGroup() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = StudentLookupFakeRepository(
+            campusClasses = listOf(campusClass, otherCampusClass),
+        )
+        val viewModel = QuickLookupViewModel(
+            repository,
+            clock = fixedClock,
+            store = FakeSavedLookupStore(),
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        viewModel.openIntake("   ")
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.identity)
+        assertEquals(0, repository.campusCalls)
+
+        viewModel.openIntake("ucff2511ct")
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(QuickLookupIdentity(null, "UCFF2511CT", ""), state.identity)
+        assertEquals("UCFF2511CT", state.query)
+        assertEquals(listOf(mappedCampusClass), state.classes)
+        assertTrue(repository.timetableQueries.isEmpty())
+        assertEquals(1, repository.campusCalls)
+        assertEquals(0, repository.saveConfigCalls)
+        assertTrue(state.savedIntakes.isEmpty())
+    }
+
+    @Test
+    fun openIntakeReplacesAPreviousLookup() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = StudentLookupFakeRepository(
+            campusClasses = listOf(campusClass, otherCampusClass),
+        )
+        val viewModel = QuickLookupViewModel(
+            repository,
+            clock = fixedClock,
+            store = FakeSavedLookupStore(),
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        viewModel.onQueryChange("tp123456")
+        viewModel.lookup()
+        advanceUntilIdle()
+        assertEquals("tp123456", viewModel.state.value.identity?.tp)
+
+        viewModel.openIntake("UCFF2511CT")
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(QuickLookupIdentity(null, "UCFF2511CT", ""), state.identity)
+        assertEquals(listOf(mappedCampusClass), state.classes)
+        assertEquals(listOf("INTAKE-B" to "GROUP-B"), repository.timetableQueries)
     }
 
     @Test

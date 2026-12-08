@@ -55,7 +55,6 @@ import com.bdhackers.aputui.auth.AuthScreen
 import com.bdhackers.aputui.auth.authFailureText
 import com.bdhackers.aputui.exams.ExamsScreen
 import com.bdhackers.aputui.exams.ExamsViewModel
-import com.bdhackers.aputui.profile.ProfileQuickLookupViewModel
 import com.bdhackers.aputui.profile.QuickLookupScreen
 import com.bdhackers.aputui.profile.QuickLookupViewModel
 import com.bdhackers.aputui.profile.ProfileScreen
@@ -110,7 +109,6 @@ fun AppNavigation(
     timetableViewModel: TimetableViewModel,
     examsViewModel: ExamsViewModel,
     roomsViewModel: RoomsViewModel,
-    quickLookupViewModel: ProfileQuickLookupViewModel,
     attendanceViewModel: AttendanceViewModel,
     authApi: AuthApi,
     studentLookupViewModel: QuickLookupViewModel,
@@ -198,17 +196,14 @@ fun AppNavigation(
                 )
             }
             composable(Route.Profile) {
-                val lookupState by quickLookupViewModel.state.collectAsStateWithLifecycle()
                 ProfileScreen(
                     state = state,
-                    lookupState = lookupState,
-                    onLookupIntake = quickLookupViewModel::startLookup,
-                    onQuickLookup = { navController.navigate(Route.Lookup) },
-                    onReturnToProfile = quickLookupViewModel::returnToProfile,
-                    onRetry = {
-                        profileViewModel.retryLoad()
-                        quickLookupViewModel.load()
+                    onLookupIntake = { intake ->
+                        studentLookupViewModel.openIntake(intake)
+                        navController.navigate(Route.Lookup)
                     },
+                    onQuickLookup = { navController.navigate(Route.Lookup) },
+                    onRetry = profileViewModel::retryLoad,
                 )
             }
             composable(Route.Attendance) {

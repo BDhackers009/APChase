@@ -8,7 +8,6 @@ import androidx.lifecycle.ViewModelProvider
 import com.bdhackers.aputui.attendance.AttendanceViewModel
 import com.bdhackers.aputui.navigation.AppNavigation
 import com.bdhackers.aputui.exams.ExamsViewModel
-import com.bdhackers.aputui.profile.ProfileQuickLookupViewModel
 import com.bdhackers.aputui.profile.QuickLookupViewModel
 import com.bdhackers.aputui.profile.SharedPreferencesSavedLookupStore
 import com.bdhackers.aputui.profile.ProfileViewModel
@@ -42,10 +41,6 @@ class MainActivity : ComponentActivity() {
             this,
             RoomsViewModel.factory(repository),
         )[RoomsViewModel::class.java]
-        val quickLookupViewModel = ViewModelProvider(
-            this,
-            ProfileQuickLookupViewModel.factory(repository),
-        )[ProfileQuickLookupViewModel::class.java]
         val app = application as ApuApplication
         val attendanceViewModel = ViewModelProvider(
             this,
@@ -63,7 +58,6 @@ class MainActivity : ComponentActivity() {
                     timetableViewModel,
                     examsViewModel,
                     roomsViewModel,
-                    quickLookupViewModel,
                     attendanceViewModel,
                     app.authApi,
                     studentLookupViewModel,

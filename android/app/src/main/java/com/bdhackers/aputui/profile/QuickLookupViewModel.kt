@@ -129,6 +129,30 @@ class QuickLookupViewModel(
         }
     }
 
+    /** Opens an intake directly, without a saved group, and loads its current week. */
+    fun openIntake(code: String) {
+        val intake = code.trim().uppercase()
+        if (intake.isEmpty()) return
+        job?.cancel()
+        val identity = QuickLookupIdentity(tp = null, intake = intake, group = "")
+        _state.update {
+            it.copy(
+                query = intake,
+                resolving = false,
+                error = null,
+                dataError = null,
+                identity = identity,
+                availableIntakes = listOf(intake),
+                classes = emptyList(),
+                upcomingExams = emptyList(),
+                pastExams = emptyList(),
+                unknownExams = emptyList(),
+                selectedDay = ALL_DAYS,
+            )
+        }
+        job = viewModelScope.launch { loadData(identity, currentWeek()) }
+    }
+
     fun clear() {
         job?.cancel()
         _state.value = QuickLookupUiState(savedIntakes = store.load())
