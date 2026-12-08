@@ -19,11 +19,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,7 +55,6 @@ import com.bdhackers.aputui.ui.theme.BoardDisplay
 import com.bdhackers.aputui.ui.theme.BoardEmpty
 import com.bdhackers.aputui.ui.theme.BoardHeader
 import com.bdhackers.aputui.ui.theme.BoardLabel
-import com.bdhackers.aputui.ui.theme.BoardMono
 import com.bdhackers.aputui.ui.theme.BoardNotice
 import com.bdhackers.aputui.ui.theme.BoardProgress
 import com.bdhackers.aputui.ui.theme.BoardRow
@@ -113,27 +110,22 @@ fun AttendanceScreen(
         LaunchedEffect(state.signState) {
             dialog = when (val sign = state.signState) {
                 is SignState.Success -> {
-                    val detail = sign.detail
-                    val times = when {
-                        detail?.startTime != null && detail.endTime != null ->
-                            detail.startTime + " to " + detail.endTime
-                        else -> detail?.startTime ?: detail?.endTime
-                    }
+                    val details = formatSignDetails(sign.detail, state.summary)
                     SignDialogState(
                         success = true,
                         message = "Your attendance is recorded for this class.",
-                        details = listOfNotNull(
-                            detail?.classcode,
-                            detail?.date,
-                            times,
-                            detail?.classType,
+                        rows = listOfNotNull(
+                            details.subject?.let { "Subject" to it },
+                            details.date?.let { "Date" to it },
+                            details.time?.let { "Time" to it },
+                            details.classType?.let { "Class" to it },
                         ),
                     )
                 }
                 is SignState.Error -> SignDialogState(
                     success = false,
                     message = sign.message.ifBlank { "The code was not accepted. Ask your lecturer for the current one." },
-                    details = emptyList(),
+                    rows = emptyList(),
                 )
                 else -> null
             }
@@ -246,45 +238,57 @@ private fun SignResultDialog(
     result: SignDialogState,
     onDismiss: () -> Unit,
 ) {
-    val palette = boardPalette()
     Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(4.dp))
-                .background(palette.paper)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(if (result.success) palette.signal else palette.alert),
-            ) {}
-            Text(
-                text = if (result.success) "Attendance marked" else "Sign failed",
-                style = BoardTitle,
-                color = palette.ink,
-            )
-            Text(text = result.message, style = BoardBody, color = palette.muted)
-            result.details.forEach { line ->
-                Text(text = line, style = BoardMono, color = palette.ink)
-            }
-            BoardRule()
-            BoardAction(
-                label = "Done",
-                onClick = onDismiss,
-                variant = BoardActionVariant.Quiet,
-            )
-        }
+        SignResultBody(result = result, onDismiss = onDismiss)
     }
 }
 
-private data class SignDialogState(
+@Composable
+internal fun SignResultBody(
+    result: SignDialogState,
+    onDismiss: () -> Unit,
+) {
+    val palette = boardPalette()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .background(palette.paper)
+            .padding(20.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(if (result.success) palette.signal else palette.alert),
+        ) {}
+        Text(
+            text = if (result.success) "Attendance marked" else "Sign failed",
+            style = BoardTitle,
+            color = palette.ink,
+        )
+        Text(text = result.message, style = BoardBody, color = palette.muted)
+        result.rows.forEach { (label, value) ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = label, style = BoardLabel, color = palette.muted)
+                Text(text = value, style = BoardBody, color = palette.ink)
+            }
+        }
+        BoardRule()
+        BoardAction(
+            label = "Done",
+            onClick = onDismiss,
+            variant = BoardActionVariant.Quiet,
+        )
+    }
+}
+
+internal data class SignDialogState(
     val success: Boolean,
     val message: String,
-    val details: List<String>,
+    val rows: List<Pair<String, String>>,
 )
 
 @Composable

@@ -1,6 +1,11 @@
 package com.bdhackers.aputui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -13,11 +18,16 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.attendance.AttendanceRecord
 import com.bdhackers.aputui.attendance.AttendanceScreen
 import com.bdhackers.aputui.attendance.AttendanceSummary
 import com.bdhackers.aputui.attendance.AttendanceUiState
+import com.bdhackers.aputui.attendance.SignDialogState
+import com.bdhackers.aputui.attendance.SignResult
+import com.bdhackers.aputui.attendance.SignResultBody
 import com.bdhackers.aputui.attendance.SignState
 import com.bdhackers.aputui.attendance.buildSummary
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
@@ -131,6 +141,98 @@ class AttendanceScreenTest {
     }
 
     @Test
+    fun successDialogShowsSubjectDateTimeAndType() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AttendanceScreen(
+                    state = loadedState.copy(
+                        signState = SignState.Success(realSignResult),
+                        summary = signSummary,
+                        otp = "123",
+                    ),
+                    onSignIn = {},
+                    onToggleMock = {},
+                    onSignOut = {},
+                    onOtpChange = {},
+                    onSign = {},
+                    onRefresh = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Subject").assertIsDisplayed()
+        // One row in the dialog, one in the summary behind it.
+        composeRule.onAllNodesWithText("Data Structures").assertCountEquals(2)
+        composeRule.onNodeWithText("Date").assertIsDisplayed()
+        composeRule.onNodeWithText("7 Dec 2026").assertIsDisplayed()
+        composeRule.onNodeWithText("Time").assertIsDisplayed()
+        composeRule.onNodeWithText("09:00 - 11:00").assertIsDisplayed()
+        composeRule.onNodeWithText("Class").assertIsDisplayed()
+        composeRule.onNodeWithText("Lecture").assertIsDisplayed()
+        composeRule.onAllNodesWithText("CSSE", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("2026-11-23", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("2026-12-07", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun dialogBodyStaysReadableAndScrollableAtTwoTimesFontScale() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    Box(modifier = androidx.compose.ui.Modifier.width(320.dp)) {
+                        SignResultBody(
+                            result = SignDialogState(
+                                success = true,
+                                message = "Your attendance is recorded for this class.",
+                                rows = listOf(
+                                    "Subject" to "Data Structures",
+                                    "Date" to "7 Dec 2026",
+                                    "Time" to "09:00 - 11:00",
+                                    "Class" to "Lecture",
+                                ),
+                            ),
+                            onDismiss = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Data Structures").assertIsDisplayed()
+        composeRule.onNodeWithText("7 Dec 2026").assertIsDisplayed()
+        composeRule.onNodeWithText("09:00 - 11:00").assertIsDisplayed()
+        composeRule.onNodeWithText("Lecture").assertIsDisplayed()
+        composeRule.onNode(hasClickAction() and hasText("Done")).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun unexpectedClasscodeDialogShowsNoIdentifiers() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AttendanceScreen(
+                    state = loadedState.copy(
+                        signState = SignState.Success(SignResult(classcode = "MALFORMED")),
+                        summary = signSummary,
+                        otp = "123",
+                    ),
+                    onSignIn = {},
+                    onToggleMock = {},
+                    onSignOut = {},
+                    onOtpChange = {},
+                    onSign = {},
+                    onRefresh = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Attendance marked").assertIsDisplayed()
+        composeRule.onAllNodesWithText("MALFORMED", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("_", substring = true).assertCountEquals(0)
+    }
+
+    @Test
     fun signedOutStateOffersSignInInsteadOfSummary() {
         var signInCalls = 0
         composeRule.setContent {
@@ -182,6 +284,20 @@ private val summary = buildSummary(
         AttendanceRecord("2", "TEST201", "Second semester subject", 5, 0),
     ),
 ).copy(overallPercent = 90.0)
+
+private val signSummary = buildSummary(
+    listOf(
+        AttendanceRecord("1", "CT074-3-2-CCP-LAB-37", "Data Structures", 10, 1),
+    ),
+)
+
+private val realSignResult = SignResult(
+    classcode = "CSSE___CT074-3-2-CCP-LAB-37___2026-11-23",
+    date = "2026-12-07",
+    startTime = "09:00",
+    endTime = "11:00",
+    classType = "Lecture",
+)
 
 private val loadedState = AttendanceUiState(
     signedIn = true,
