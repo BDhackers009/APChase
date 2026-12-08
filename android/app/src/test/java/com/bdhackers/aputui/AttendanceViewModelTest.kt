@@ -8,6 +8,8 @@ import com.bdhackers.aputui.attendance.AttendanceViewModel
 import com.bdhackers.aputui.attendance.SignState
 import com.bdhackers.aputui.attendance.buildSummary
 import com.bdhackers.aputui.auth.AuthSession
+import com.bdhackers.aputui.auth.SessionStore
+import com.bdhackers.aputui.auth.StoredSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -168,6 +170,27 @@ class AttendanceViewModelTest {
     }
 
     @Test
+    fun restoredSessionShowsAttendanceWithoutSigningIn() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val session = AuthSession(
+            StubSessionStore(StoredSession("token-test", "key-test", "user-test")),
+        )
+        val source = FakeSource(cached = null)
+        val viewModel = AttendanceViewModel(
+            source,
+            successSigner,
+            session,
+            StandardTestDispatcher(testScheduler),
+        )
+
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.signedIn)
+        assertEquals(1, source.refreshCalls)
+        assertEquals(freshSummary, viewModel.state.value.summary)
+    }
+
+    @Test
     fun signedOutStateSkipsRepositoryAndReportsSignBlocked() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val source = FakeSource(cached = cachedSummary)
@@ -207,6 +230,16 @@ private val freshSummary = AttendanceSummary(
 private val successSource = object : AttendanceSource {
     override fun cachedSummary(): AttendanceSummary? = null
     override suspend fun refreshSummary(): AttendanceSummary = freshSummary
+}
+
+private class StubSessionStore(var saved: StoredSession? = null) : SessionStore {
+    override fun load(): StoredSession? = saved
+    override fun save(session: StoredSession) {
+        saved = session
+    }
+    override fun clear() {
+        saved = null
+    }
 }
 
 private class FakeSource(
