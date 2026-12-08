@@ -6,12 +6,17 @@ import com.bdhackers.aputui.attendance.parseAttendance
 import com.bdhackers.aputui.auth.AuthSession
 import com.bdhackers.aputui.auth.HttpTransport
 import com.bdhackers.aputui.auth.SessionExpiredException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class AttendanceSummaryTest {
     @Test
     fun moduleAttendanceIsUsedAsTheSubjectName() {
@@ -59,6 +64,39 @@ class AttendanceSummaryTest {
         }.exceptionOrNull()
 
         assertTrue(failure is SessionExpiredException)
+    }
+
+    @Test
+    fun aRefreshFinishingAfterInvalidationDoesNotRefillTheCache() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val transport = object : HttpTransport {
+            override suspend fun get(url: String, headers: Map<String, String>): String {
+                if (url.endsWith("/student/courses")) {
+                    return """[{"INTAKE_CODE":"INTAKE-A"}]"""
+                }
+                gate.await()
+                return """[{"SEMESTER":"1","SUBJECT_CODE":"A","MODULE_ATTENDANCE":"A","TOTAL_CLASSES":2,"TOTAL_ABSENT":0}]"""
+            }
+
+            override suspend fun post(
+                url: String,
+                body: String,
+                headers: Map<String, String>,
+            ): String = error("not used")
+        }
+        val repository = AttendanceRepository(
+            AuthSession().apply { signIn("token-test", "user-test") },
+            transport,
+        )
+
+        val job = launch { runCatching { repository.refreshSummary() } }
+        runCurrent()
+        repository.invalidateSummary()
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(job.isCompleted)
+        assertNull(repository.cachedSummary())
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.bdhackers.aputui.attendance
 import com.bdhackers.aputui.auth.AuthSession
 import com.bdhackers.aputui.auth.HttpTransport
 import com.bdhackers.aputui.auth.wrapTransportFailure
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 
 data class AttendanceRecord(
@@ -40,15 +41,25 @@ fun interface AttendanceSigner {
 interface AttendanceSource {
     fun cachedSummary(): AttendanceSummary?
     suspend fun refreshSummary(): AttendanceSummary
+
+    /** Drops the cached snapshot; a no-op for sources that keep no cache. */
+    fun invalidateSummary() {}
 }
 
 class AttendanceRepository(
     private val session: AuthSession,
     private val transport: HttpTransport,
 ) : AttendanceSource {
+    @Volatile
     private var cached: AttendanceSummary? = null
+    private val invalidations = AtomicInteger(0)
 
     override fun cachedSummary(): AttendanceSummary? = cached?.copy(fromCache = true)
+
+    override fun invalidateSummary() {
+        invalidations.incrementAndGet()
+        cached = null
+    }
 
     private suspend fun fetch(url: String, headers: Map<String, String>): String =
         try {
@@ -58,6 +69,7 @@ class AttendanceRepository(
         }
 
     override suspend fun refreshSummary(): AttendanceSummary {
+        val startedAt = invalidations.get()
         val token = session.token
         if (token.isNullOrBlank()) throw IllegalStateException("Signed out")
         val headers = mapOf("Authorization" to "Bearer " + token)
@@ -65,7 +77,8 @@ class AttendanceRepository(
         if (intake.isBlank()) throw IllegalStateException("No intake available for this account")
         val body = fetch(API_BASE + "/student/attendance?intake=" + intake, headers)
         val summary = buildSummary(parseAttendance(body)).copy(fromCache = false)
-        cached = summary
+        // A refresh that started before an invalidation must never repopulate the cache.
+        if (invalidations.get() == startedAt) cached = summary
         return summary
     }
 

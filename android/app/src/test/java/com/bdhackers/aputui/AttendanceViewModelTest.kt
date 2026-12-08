@@ -171,6 +171,101 @@ class AttendanceViewModelTest {
     }
 
     @Test
+    fun successfulSignInvalidatesAndRefreshesTheSummary() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = FakeSource(cached = null)
+        val viewModel = AttendanceViewModel(
+            source,
+            successSigner,
+            signedInSession(),
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+        assertEquals(1, source.refreshCalls)
+
+        viewModel.sign("123")
+        advanceUntilIdle()
+
+        assertEquals(1, source.invalidateCalls)
+        assertEquals(2, source.refreshCalls)
+        assertTrue(viewModel.state.value.signState is SignState.Success)
+        assertEquals(freshSummary, viewModel.state.value.summary)
+    }
+
+    @Test
+    fun failedSignDoesNotTouchTheSummary() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = FakeSource(cached = cachedSummary)
+        val signer = AttendanceSigner { Result.failure(IllegalStateException("network")) }
+        val viewModel = AttendanceViewModel(
+            source,
+            signer,
+            signedInSession(),
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+
+        viewModel.sign("123")
+        advanceUntilIdle()
+
+        assertEquals(0, source.invalidateCalls)
+        assertEquals(1, source.refreshCalls)
+        assertTrue(viewModel.state.value.signState is SignState.Error)
+        assertEquals(freshSummary, viewModel.state.value.summary)
+    }
+
+    @Test
+    fun signFeedbackPublishesBeforeTheAutomaticRefreshFinishes() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val gate = CompletableDeferred<Unit>()
+        val source = FakeSource(cached = null, gate = gate, gateFromRefreshCall = 2)
+        val viewModel = AttendanceViewModel(
+            source,
+            successSigner,
+            signedInSession(),
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+        assertEquals(1, source.refreshCalls)
+
+        viewModel.sign("123")
+        runCurrent()
+
+        assertTrue(viewModel.state.value.signState is SignState.Success)
+        assertEquals(2, source.refreshCalls)
+
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(freshSummary, viewModel.state.value.summary)
+    }
+
+    @Test
+    fun signOutForgetsThePreviousStudentsSummary() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = FakeSource(cached = cachedSummary)
+        val session = AuthSession().apply {
+            signIn("token-test", "user-test")
+            setApiKey("key-test")
+        }
+        val viewModel = AttendanceViewModel(
+            source,
+            successSigner,
+            session,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.signedIn)
+
+        viewModel.signOut()
+
+        assertFalse(session.isSignedIn)
+        assertNull(session.apiKey)
+        assertFalse(viewModel.state.value.signedIn)
+        assertNull(viewModel.state.value.summary)
+        assertEquals(1, source.invalidateCalls)
+    }
+
+    @Test
     fun recordExistErrorBecomesGuidance() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val signer = AttendanceSigner {
@@ -212,6 +307,7 @@ class AttendanceViewModelTest {
         assertNull(viewModel.state.value.summary)
         assertEquals("Your session expired. Sign in again.", viewModel.state.value.error)
         assertFalse(viewModel.state.value.offline)
+        assertEquals(1, source.invalidateCalls)
     }
 
     @Test
@@ -316,19 +412,26 @@ private class FakeSource(
     private val cached: AttendanceSummary?,
     private val fresh: AttendanceSummary = freshSummary,
     private val gate: CompletableDeferred<Unit>? = null,
+    private val gateFromRefreshCall: Int = 1,
     private val fail: Boolean = false,
     private val failWith: Exception? = null,
 ) : AttendanceSource {
     var refreshCalls = 0
         private set
+    var invalidateCalls = 0
+        private set
 
     override fun cachedSummary(): AttendanceSummary? = cached
+
+    override fun invalidateSummary() {
+        invalidateCalls += 1
+    }
 
     override suspend fun refreshSummary(): AttendanceSummary {
         refreshCalls += 1
         failWith?.let { throw it }
         if (fail) throw IllegalStateException("network")
-        gate?.await()
+        if (refreshCalls >= gateFromRefreshCall) gate?.await()
         return fresh
     }
 }

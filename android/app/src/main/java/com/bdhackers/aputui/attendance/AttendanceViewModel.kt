@@ -73,6 +73,9 @@ class AttendanceViewModel(
 
     fun signOut() {
         session.clear()
+        signJob?.cancel()
+        loadJob?.cancel()
+        source.invalidateSummary()
         _state.value = AttendanceUiState()
     }
 
@@ -106,6 +109,7 @@ class AttendanceViewModel(
                 expireSession(SignState.Error(SESSION_EXPIRED_MESSAGE))
                 return@launch
             }
+            val succeeded = result.isSuccess
             _state.update { current ->
                 current.copy(
                     signState = result.fold(
@@ -114,11 +118,20 @@ class AttendanceViewModel(
                     ),
                 )
             }
+            // The dialog is already showing; the summary refresh happens behind it.
+            if (succeeded) refreshAfterSign()
         }
+    }
+
+    private fun refreshAfterSign() {
+        loadJob?.cancel()
+        source.invalidateSummary()
+        load()
     }
 
     private fun expireSession(signState: SignState = SignState.Idle) {
         session.clear()
+        source.invalidateSummary()
         _state.update {
             it.copy(
                 signedIn = false,
