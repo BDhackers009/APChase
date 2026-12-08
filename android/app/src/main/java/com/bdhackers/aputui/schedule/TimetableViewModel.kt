@@ -14,6 +14,7 @@ import java.time.Clock
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -97,10 +98,11 @@ class TimetableViewModel(
     fun openRoom(room: String, weekday: String) {
         if (!isSelectableRoom(room)) return
         val current = _state.value
+        val tappedDay = weekday.trim().uppercase(Locale.ENGLISH)
         val day = if (current.selectedDay != ALL_DAYS) {
             current.selectedDay
         } else {
-            weekday.ifBlank { ALL_DAYS }
+            tappedDay.ifBlank { ALL_DAYS }
         }
         _state.update {
             it.copy(
@@ -219,7 +221,7 @@ class TimetableViewModel(
                     it.copy(
                         loading = false,
                         classes = emptyList(),
-                        selectedDay = if (isNavigation) ALL_DAYS else it.selectedDay,
+                        selectedDay = if (it.room == null && isNavigation) ALL_DAYS else it.selectedDay,
                         fromCache = false,
                         refreshedAt = null,
                         hasSavedData = false,

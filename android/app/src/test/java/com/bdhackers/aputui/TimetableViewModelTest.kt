@@ -434,6 +434,56 @@ class TimetableViewModelTest {
         assertTrue(viewModel.state.value.campusClasses.isEmpty())
         assertFalse(viewModel.state.value.campusLoaded)
     }
+
+    @Test
+    fun openingARoomNormalizesTheTappedWeekdayFromRealEngineData() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TimetableViewModel(FakeTimetableRepository(), fixedClock, StandardTestDispatcher(testScheduler))
+        advanceUntilIdle()
+
+        viewModel.openRoom("TEST-ROOM", " Mon ")
+        advanceUntilIdle()
+
+        assertEquals("MON", viewModel.state.value.selectedDay)
+        assertTrue(viewModel.state.value.roomRows.isNotEmpty())
+    }
+
+    @Test
+    fun aRoomTapUsesOnlyTheCachedCampusFileAndDoesNotRefetchTheTimetable() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = FakeTimetableRepository()
+        val viewModel = TimetableViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
+        advanceUntilIdle()
+        val refreshCallsBefore = repository.refreshCalls
+        val cachedCallsBefore = repository.cachedWeeks.size
+
+        viewModel.openRoom("TEST-ROOM", "MON")
+        advanceUntilIdle()
+
+        assertEquals(1, repository.campusCalls)
+        assertEquals(listOf(false), repository.campusForceRefresh)
+        assertTrue(repository.campusForceRefresh.none { it })
+        assertEquals(refreshCallsBefore, repository.refreshCalls)
+        assertEquals(cachedCallsBefore, repository.cachedWeeks.size)
+    }
+
+    @Test
+    fun aBlankProfileStillKeepsTheRoomWeekdayWhenPagingWeeks() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = FakeTimetableRepository(
+            config = testConfig.copy(tp = "", intake = "", group = ""),
+        )
+        val viewModel = TimetableViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
+        advanceUntilIdle()
+
+        viewModel.openRoom("TEST-ROOM", "MON")
+        advanceUntilIdle()
+        viewModel.nextWeek()
+        advanceUntilIdle()
+
+        assertEquals("TEST-ROOM", viewModel.state.value.room)
+        assertEquals("MON", viewModel.state.value.selectedDay)
+    }
 }
 
 private val testConfig = EngineConfig(
@@ -540,6 +590,7 @@ private class FakeTimetableRepository(
         private set
     var campusCalls = 0
         private set
+    val campusForceRefresh = mutableListOf<Boolean>()
 
     override suspend fun loadConfig(): EngineConfig {
         record("loadConfig")
@@ -579,6 +630,7 @@ private class FakeTimetableRepository(
     override suspend fun campusSchedule(forceRefresh: Boolean): CampusSnapshot {
         record("campusSchedule")
         campusCalls += 1
+        campusForceRefresh += forceRefresh
         if (failCampus) throw TimetableEngineException("network")
         return campusSnapshot ?: error("no campus snapshot")
     }
