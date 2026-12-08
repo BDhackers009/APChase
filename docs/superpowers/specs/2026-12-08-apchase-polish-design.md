@@ -7,6 +7,7 @@ APChase works for the owner's account, but three things stop it being usable by 
 - Stay signed in across app restarts, with the token stored only in Keystore-backed encrypted storage.
 - Show a specific, safe reason when sign-in fails, for any student account.
 - Make View open a real timetable and exam lookup for that intake.
+- Give a normal way to switch student without going through Quick lookup.
 - Render sign results in plain language: subject, date, time, class type.
 - Translate known server errors into guidance a student can act on.
 - Keep public tabs usable signed out; keep sign independent of summary.
@@ -38,6 +39,7 @@ The human partner chose 1 and approved Keystore-backed session storage, relaxing
 - Session: AuthSession is backed by EncryptedSharedPreferences with a master key in Android Keystore. Token, API key and user id are restored on app start and wiped on Sign out. Nothing is logged.
 - Auth diagnostics: the auth route reports which step failed (token exchange, API key, page load) with a safe exception class or HTTP status, never a response body or code. Host validation on the redirect stays.
 - Profile View: opens the existing Quick Lookup screen with that intake code and loads its timetable and exams. The fake preview that copies the saved group onto another intake is removed.
+- Switching student: Profile gets a 'Switch student' action that clears the saved TP, intake and group and the auth session, then returns to onboarding so a new TP can be entered. Today, Timetable, Exams and Rooms then use the new student. The exact split between profile reset and auth sign-out is being confirmed with the human partner.
 - Summary freshness: a successful sign invalidates the cached summary and triggers a refresh; the sign action itself still never waits on the summary.
 - Sign result: parse INTAKE___MODULE___DATE into a module label, prefer the subject name from the attendance summary when available, format the date as 7 Dec 2026, and show time in 24-hour form. Record exist becomes 'Attendance was already marked for this class.' Invalid OTP asks for a fresh code.
 - Typography and colour: Board body 15sp, labels 12sp, codes in mono only where a code is genuinely the content. Hairline rules stay visible in both themes. No decorative icons or emoji.
