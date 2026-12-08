@@ -67,6 +67,12 @@ data class TimetableUiState(
     val roomIsCurrentWeek: Boolean
         get() = week == currentWeek
 
+    val roomHasClasses: Boolean
+        get() {
+            val room = room ?: return false
+            return roomClasses(campusClasses, room, selectedDay).isNotEmpty()
+        }
+
     val visibleClasses: List<TimetableClass>
         get() = if (selectedDay == ALL_DAYS) {
             classes

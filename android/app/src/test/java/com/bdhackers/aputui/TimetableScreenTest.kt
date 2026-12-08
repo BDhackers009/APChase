@@ -6,6 +6,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -19,7 +23,8 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.engine.CampusClass
@@ -28,6 +33,7 @@ import com.bdhackers.aputui.schedule.ALL_DAYS
 import com.bdhackers.aputui.schedule.ROOM_EMPTY
 import com.bdhackers.aputui.schedule.ROOM_LOAD_FAILED
 import com.bdhackers.aputui.schedule.ROOM_LOADING
+import com.bdhackers.aputui.schedule.ROOM_TIMES_UNAVAILABLE
 import com.bdhackers.aputui.schedule.TimetableScreen
 import com.bdhackers.aputui.schedule.TimetableUiState
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
@@ -244,15 +250,20 @@ class TimetableScreenTest {
     }
 
     @Test
-    fun roomModeListsClassesWithIntakeAndFreeGaps() {
+    fun roomModeListsClassesWithIntakeAndNoClassGaps() {
         render(roomModeState)
 
-        composeRule.onNodeWithText("TEST101").assertIsDisplayed()
+        composeRule.onNodeWithText("Module TEST101").assertIsDisplayed()
         composeRule
             .onAllNodesWithText("Intake INTAKE-TEST", substring = true)
             .onFirst()
             .assertIsDisplayed()
-        composeRule.onAllNodesWithText("Free").onFirst().assertIsDisplayed()
+        composeRule
+            .onAllNodesWithText("Lecturer Synthetic lecturer", substring = true)
+            .onFirst()
+            .assertIsDisplayed()
+        composeRule.onAllNodesWithText("No class").onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Free").assertCountEquals(0)
         composeRule.onNodeWithText("10:00 - 11:00").assertIsDisplayed()
     }
 
@@ -291,8 +302,116 @@ class TimetableScreenTest {
     fun roomModeBadgesCurrentWeekCampusDataOnAnotherWeek() {
         render(roomModeState.copy(week = "2026-12-07", currentWeek = "2026-11-30"))
 
-        composeRule.onNodeWithText("This week's campus data").assertIsDisplayed()
+        composeRule.onNodeWithText("Campus data for week of 30 Nov").assertIsDisplayed()
         composeRule.onNodeWithText("Week of 7 Dec 2026").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Previous week").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Next week").assertCountEquals(0)
+    }
+
+    @Test
+    fun roomModeAllUnparseableTimesUsesTheUnavailableCopy() {
+        val unparseable = roomCampusClasses.map {
+            it.copy(timeFrom = null, timeTo = null, timeFromIso = null, timeToIso = null)
+        }
+        render(roomModeState.copy(campusClasses = unparseable))
+
+        composeRule.onNodeWithText(ROOM_TIMES_UNAVAILABLE).assertIsDisplayed()
+        composeRule.onAllNodesWithText("No classes in this room for that day.").assertCountEquals(0)
+    }
+
+    @Test
+    fun roomChipIsAPlainButtonWithoutSelectedState() {
+        render(populatedState)
+
+        composeRule
+            .onNodeWithContentDescription("Room TEST-ROOM schedule")
+            .assertHasClickAction()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+    }
+
+    @Test
+    fun dateLineStaysInTheValueColumnAtTwoTimesFontScale() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    TimetableScreen(
+                        state = populatedState,
+                        onRefresh = {},
+                        onPreviousWeek = {},
+                        onNextWeek = {},
+                        onSelectDay = {},
+                        now = now,
+                    )
+                }
+            }
+        }
+
+        val dateLeft = composeRule
+            .onNodeWithText("Mon, 30-Nov-2026 · MON")
+            .getUnclippedBoundsInRoot()
+            .left
+        val trailingLeft = composeRule
+            .onNodeWithText("TEST-CAMPUS · Lecturer Synthetic lecturer")
+            .getUnclippedBoundsInRoot()
+            .left
+        assertEquals(trailingLeft.value, dateLeft.value, 1f)
+    }
+
+    @Test
+    fun roomModeAtTwoTimesFontScaleKeepsContentReadableAndPinned() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    TimetableScreen(
+                        state = roomModeState,
+                        onRefresh = {},
+                        onPreviousWeek = {},
+                        onNextWeek = {},
+                        onSelectDay = {},
+                        onCloseRoom = {},
+                        now = now,
+                    )
+                }
+            }
+        }
+
+        composeRule.onAllNodesWithText("Mon").onFirst().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Module TEST101").assertIsDisplayed()
+        composeRule
+            .onAllNodesWithText("Intake INTAKE-TEST", substring = true)
+            .onFirst()
+            .assertIsDisplayed()
+        composeRule
+            .onAllNodesWithText("Lecturer Synthetic lecturer", substring = true)
+            .onFirst()
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Show all classes")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+
+        val timeBounds = composeRule
+            .onNodeWithText("09:00 - 10:00")
+            .getUnclippedBoundsInRoot()
+        val moduleLeft = composeRule
+            .onNodeWithText("Module TEST101")
+            .getUnclippedBoundsInRoot()
+            .left
+        assertEquals(moduleLeft.value, timeBounds.left.value, 1f)
+
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText("09:00 - 10:00")
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(1, layouts.first().lineCount)
+
+        val monTop = composeRule.onAllNodesWithText("Mon").onFirst()
+            .getUnclippedBoundsInRoot().top
+        val sunTop = composeRule.onNodeWithText("Sun").getUnclippedBoundsInRoot().top
+        assertEquals(monTop.value, sunTop.value, 1f)
     }
 
     @Test

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -20,6 +21,7 @@ import com.bdhackers.aputui.ui.theme.BoardAction
 import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardRow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -142,6 +144,18 @@ class BoardActionTest {
         composeRule
             .onNode(hasClickAction() and hasText("Room TEST-ROOM"))
             .assertHeightIsAtLeast(48.dp)
+
+        val trailingBounds = composeRule
+            .onNodeWithText("TEST-CAMPUS")
+            .getUnclippedBoundsInRoot()
+        val actionBounds = composeRule
+            .onNodeWithText("Room TEST-ROOM")
+            .getUnclippedBoundsInRoot()
+        assertTrue(
+            "action slot should sit below the trailing text",
+            actionBounds.top.value >= trailingBounds.bottom.value - 1f,
+        )
+
         composeRule.onNodeWithText("Room TEST-ROOM").performClick()
         assertEquals(1, clicks)
     }

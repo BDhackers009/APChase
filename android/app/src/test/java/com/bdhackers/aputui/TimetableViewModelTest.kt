@@ -468,6 +468,40 @@ class TimetableViewModelTest {
     }
 
     @Test
+    fun aRoomWithOnlyUnparseableTimesStillCountsAsHavingClasses() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val unparseable = testCampus.copy(
+            classes = listOf(
+                CampusClass(
+                    intake = "INTAKE-TEST",
+                    modid = "TEST101",
+                    moduleName = null,
+                    day = "MON",
+                    location = "TEST-CAMPUS",
+                    room = "TEST-ROOM",
+                    lecturer = "Synthetic lecturer",
+                    timeFrom = null,
+                    timeTo = null,
+                    timeFromIso = " ",
+                    timeToIso = "",
+                ),
+            ),
+        )
+        val viewModel = TimetableViewModel(
+            FakeTimetableRepository(campusSnapshot = unparseable),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+
+        viewModel.openRoom("TEST-ROOM", "MON")
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.roomHasClasses)
+        assertTrue(viewModel.state.value.roomRows.isEmpty())
+    }
+
+    @Test
     fun aBlankProfileStillKeepsTheRoomWeekdayWhenPagingWeeks() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val repository = FakeTimetableRepository(

@@ -30,6 +30,9 @@ class RoomScheduleTest {
         )
 
         assertEquals(listOf("TUE"), roomClasses(all, "TEST-ROOM", "tue").map { it.day })
+
+        val realEngineDay = listOf(campusClass(room = "TEST-ROOM", day = "Mon"))
+        assertEquals(1, roomClasses(realEngineDay, "TEST-ROOM", "MON").size)
     }
 
     @Test
@@ -44,9 +47,9 @@ class RoomScheduleTest {
         assertEquals(
             listOf(
                 "free|420-540",
-                "class|540-600|TEST101",
+                "class|540-600|Module TEST101|INTAKE-TEST|Synthetic lecturer",
                 "free|600-660",
-                "class|660-720|TEST102",
+                "class|660-720|Module TEST102|INTAKE-TEST|Synthetic lecturer",
                 "free|720-1290",
             ),
             rows.map { it.key },
@@ -163,7 +166,36 @@ class RoomScheduleTest {
             "TEST-ROOM",
             "MON",
         ).filterIsInstance<RoomRow.Class>().single()
-        assertEquals("TEST101", coded.module)
+        assertEquals("Module TEST101", coded.module)
+    }
+
+    @Test
+    fun dedupeHappensAfterClampingSoRawVariantsCannotDuplicateKeys() {
+        val all = listOf(
+            campusClass(timeFromIso = "06:00", timeToIso = "08:00"),
+            campusClass(timeFromIso = "06:30", timeToIso = "08:00"),
+        )
+
+        val rows = roomRows(all, "TEST-ROOM", "MON")
+        val classes = rows.filterIsInstance<RoomRow.Class>()
+
+        assertEquals(1, classes.size)
+        assertEquals(1, classes.map { it.key }.distinct().size)
+        assertEquals(1, rows.count { it.key.startsWith("class|") })
+    }
+
+    @Test
+    fun differentIntakesOrLecturersKeepSeparateRows() {
+        val all = listOf(
+            campusClass(intake = "INTAKE-A", lecturer = "Lecturer A"),
+            campusClass(intake = "INTAKE-B", lecturer = "Lecturer B"),
+        )
+
+        val classes = roomRows(all, "TEST-ROOM", "MON").filterIsInstance<RoomRow.Class>()
+
+        assertEquals(2, classes.size)
+        assertEquals(setOf("INTAKE-A", "INTAKE-B"), classes.map { it.intake }.toSet())
+        assertEquals(2, classes.map { it.key }.distinct().size)
     }
 
     @Test

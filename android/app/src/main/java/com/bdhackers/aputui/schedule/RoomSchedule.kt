@@ -10,6 +10,7 @@ const val ROOM_DAY_START_MINUTE = 7 * 60
 const val ROOM_DAY_END_MINUTE = 21 * 60 + 30
 
 const val ROOM_EMPTY = "No classes in this room for that day."
+const val ROOM_TIMES_UNAVAILABLE = "Class times unavailable for this room."
 const val ROOM_LOADING = "Loading room schedule..."
 const val ROOM_LOAD_FAILED = "Could not load the room schedule. Refresh Timetable first."
 
@@ -51,8 +52,14 @@ fun roomClasses(classes: List<CampusClass>, room: String, day: String): List<Cam
         .filter { it.room.orEmpty().trim().equals(room.trim(), ignoreCase = true) }
         .filter { it.day.orEmpty().equals(day, ignoreCase = true) }
         .sortedWith(compareBy({ startOf(it) ?: Int.MAX_VALUE }, { endOf(it) ?: Int.MAX_VALUE }))
-        .distinctBy {
-            Triple(startOf(it), endOf(it), moduleOf(it).lowercase(Locale.ENGLISH))
+        .distinctBy { klass ->
+            listOf(
+                startOf(klass),
+                endOf(klass),
+                moduleOf(klass).lowercase(Locale.ENGLISH),
+                klass.intake.orEmpty().trim().lowercase(Locale.ENGLISH),
+                klass.lecturer.orEmpty().trim().lowercase(Locale.ENGLISH),
+            )
         }
 
 fun roomRows(classes: List<CampusClass>, room: String, day: String): List<RoomRow> {
@@ -68,6 +75,14 @@ fun roomRows(classes: List<CampusClass>, room: String, day: String): List<RoomRo
             module = moduleOf(klass),
             intake = klass.intake?.trim().orEmpty(),
             lecturer = klass.lecturer?.trim()?.takeIf { it.isNotEmpty() },
+        )
+    }.distinctBy { entry ->
+        EntryKey(
+            start = entry.start,
+            end = entry.end,
+            module = entry.module.lowercase(Locale.ENGLISH),
+            intake = entry.intake.lowercase(Locale.ENGLISH),
+            lecturer = entry.lecturer.orEmpty().lowercase(Locale.ENGLISH),
         )
     }
     if (entries.isEmpty()) return emptyList()
@@ -85,7 +100,7 @@ fun roomRows(classes: List<CampusClass>, room: String, day: String): List<RoomRo
             )
         }
         rows += RoomRow.Class(
-            key = "class|${entry.start}-${entry.end}|${entry.module}",
+            key = "class|${entry.start}-${entry.end}|${entry.module}|${entry.intake}|${entry.lecturer.orEmpty()}",
             startMinute = entry.start,
             endMinute = entry.end,
             time = timeLabel(entry.start, entry.end),
@@ -114,6 +129,14 @@ private data class Entry(
     val lecturer: String?,
 )
 
+private data class EntryKey(
+    val start: Int,
+    val end: Int,
+    val module: String,
+    val intake: String,
+    val lecturer: String,
+)
+
 private fun timeLabel(start: Int, end: Int): String =
     String.format(
         Locale.ENGLISH,
@@ -123,7 +146,7 @@ private fun timeLabel(start: Int, end: Int): String =
 
 private fun moduleOf(klass: CampusClass): String =
     klass.moduleName?.trim()?.takeIf { it.isNotEmpty() }
-        ?: klass.modid?.trim()?.takeIf { it.isNotEmpty() }
+        ?: klass.modid?.trim()?.takeIf { it.isNotEmpty() }?.let { "Module $it" }
         ?: "Untitled class"
 
 private fun startOf(klass: CampusClass): Int? = parseTime(klass.timeFromIso) ?: parseTime(klass.timeFrom)

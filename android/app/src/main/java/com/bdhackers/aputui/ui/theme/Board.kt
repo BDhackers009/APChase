@@ -250,6 +250,10 @@ fun BoardRow(
     value: String,
     trailing: String? = null,
     mono: Boolean = false,
+    leadingOnTop: Boolean = false,
+    valueStyle: TextStyle = BoardValue,
+    valueMuted: Boolean = false,
+    footerText: String? = null,
     actions: (@Composable () -> Unit)? = null,
 ) {
     val palette = boardPalette()
@@ -260,20 +264,28 @@ fun BoardRow(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = leading,
-            style = BoardLabel,
-            color = palette.muted,
-            modifier = Modifier.widthIn(min = 64.dp),
-        )
+        if (!leadingOnTop) {
+            Text(
+                text = leading,
+                style = BoardLabel,
+                color = palette.muted,
+                modifier = Modifier.widthIn(min = 64.dp),
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
+            if (leadingOnTop) {
+                Text(text = leading, style = BoardLabel, color = palette.muted)
+            }
             Text(
                 text = value,
-                style = if (mono) BoardMono else BoardValue,
-                color = palette.ink,
+                style = if (mono) BoardMono else valueStyle,
+                color = if (valueMuted) palette.muted else palette.ink,
             )
             if (trailing != null) {
                 Text(text = trailing, style = BoardBody, color = palette.muted)
+            }
+            if (footerText != null) {
+                Text(text = footerText, style = BoardBody, color = palette.muted)
             }
             if (actions != null) {
                 Box(modifier = Modifier.padding(top = 6.dp)) { actions() }
