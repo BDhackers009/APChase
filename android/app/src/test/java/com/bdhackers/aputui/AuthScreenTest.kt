@@ -140,6 +140,36 @@ class AuthScreenTest {
     }
 
     @Test
+    fun theAllowlistCoversApuAndTheMicrosoftSignInHosts() {
+        listOf(
+            "https://auth.apu.edu.my/login?endpoint=/attendance",
+            "https://apspace.apu.edu.my/?code=one",
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+            "https://sub.login.microsoftonline.com/common",
+            "https://login.live.com/oauth20_authorize.srf",
+            "https://aadcdn.msftauth.net/shared/1.0/content/css/login.css",
+            "https://acctcdn.msftauth.net/shared/1.0/content/css/login.css",
+            "https://secure.aadcdn.microsoftonline-p.com/ester/1.0/content/css/login.css",
+        ).forEach { assertTrue(it, isAllowedAuthUrl(it)) }
+
+        listOf(
+            "https://evil.example/",
+            "https://login.microsoftonline.com.evil.example/",
+            "https://evil-apu.edu.my/",
+            "https://notmicrosoftonline.com/",
+            "http://login.microsoftonline.com/",
+            "http://aadcdn.msftauth.net/login.css",
+        ).forEach { assertFalse(it, isAllowedAuthUrl(it)) }
+    }
+
+    @Test
+    fun subresourcesFromTheSignInHostsAreNotBlocked() {
+        assertFalse(shouldBlockAuthUrl("https://aadcdn.msftauth.net/shared/login.js"))
+        assertFalse(shouldBlockAuthUrl("https://login.microsoftonline.com/common/x"))
+        assertTrue(shouldBlockAuthUrl("https://cdn.example/login.js"))
+    }
+
+    @Test
     fun codeFromAnUnrelatedHostIsNotAccepted() {
         assertNull(extractAuthCode("https://evil.example/?code=stolen"))
         assertNull(extractAuthCode("http://apspace.apu.edu.my/?code=stolen"))

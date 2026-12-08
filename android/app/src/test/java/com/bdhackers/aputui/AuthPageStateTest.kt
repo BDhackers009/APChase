@@ -9,7 +9,12 @@ import com.bdhackers.aputui.auth.describeAuthFailure
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class AuthPageStateTest {
     @Test
     fun aPageThatStaysLoadingTimesOut() {
@@ -37,6 +42,47 @@ class AuthPageStateTest {
         val state = AuthPageState().failed().timedOut()
 
         assertEquals(AuthPageStatus.Failed, state.status)
+    }
+
+    @Test
+    fun aPageOnAForeignHostNeverBecomesReady() {
+        assertEquals(
+            AuthPageStatus.Loading,
+            AuthPageState().finishedFor("https://evil.example/").status,
+        )
+        assertEquals(
+            AuthPageStatus.Loading,
+            AuthPageState().finishedFor(null).status,
+        )
+        assertEquals(
+            AuthPageStatus.Ready,
+            AuthPageState().finishedFor("https://login.microsoftonline.com/common").status,
+        )
+        assertEquals(
+            AuthPageStatus.Ready,
+            AuthPageState().finishedFor("https://auth.apu.edu.my/login").status,
+        )
+    }
+
+    @Test
+    fun aBlockedMainFrameNavigationShowsAFailure() {
+        assertEquals(
+            AuthPageStatus.Failed,
+            AuthPageState().afterBlockedNavigation(isForMainFrame = true).status,
+        )
+        assertEquals(
+            AuthPageStatus.Loading,
+            AuthPageState().afterBlockedNavigation(isForMainFrame = false).status,
+        )
+    }
+
+    @Test
+    fun aStaleFinishDoesNotClearAFailure() {
+        assertEquals(AuthPageStatus.Failed, AuthPageState().failed().finished().status)
+        assertEquals(
+            AuthPageStatus.Failed,
+            AuthPageState().failed().finishedFor("https://auth.apu.edu.my/").status,
+        )
     }
 
     @Test

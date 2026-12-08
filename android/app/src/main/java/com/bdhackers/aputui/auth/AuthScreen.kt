@@ -37,6 +37,7 @@ import com.bdhackers.aputui.ui.theme.BoardTitle
 import com.bdhackers.aputui.ui.theme.BoardTone
 import com.bdhackers.aputui.ui.theme.boardPalette
 import java.io.ByteArrayInputStream
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 internal enum class AuthPageStatus { Loading, Ready, Failed, TimedOut }
@@ -51,7 +52,16 @@ internal data class AuthPageState(
 ) {
     fun started(): AuthPageState = copy(status = AuthPageStatus.Loading)
 
-    fun finished(): AuthPageState = copy(status = AuthPageStatus.Ready)
+    fun finished(): AuthPageState =
+        if (status == AuthPageStatus.Failed) this else copy(status = AuthPageStatus.Ready)
+
+    /** A page only counts as loaded when it finished on one of the allowed sign-in hosts. */
+    fun finishedFor(url: String?): AuthPageState =
+        if (url == null || shouldBlockAuthUrl(url)) this else finished()
+
+    /** A blocked main-frame navigation is a visible failure; a blocked subframe stays silent. */
+    fun afterBlockedNavigation(isForMainFrame: Boolean): AuthPageState =
+        if (isForMainFrame) failed() else this
 
     fun failed(): AuthPageState = copy(status = AuthPageStatus.Failed)
 
@@ -73,13 +83,29 @@ internal fun authPageFailureText(status: AuthPageStatus): String = when (status)
 }
 
 private val redirectHosts = setOf("apspace.apu.edu.my", "www.apspace.apu.edu.my")
-private const val APU_DOMAIN = "apu.edu.my"
 
-/** Only APU pages over https may load in the sign-in WebView; anything else is blocked. */
+/**
+ * Explicit hosts the sign-in flow needs, each allowing its own subdomains:
+ * APU's portal plus APU and Microsoft Entra/Office 365 login and static asset hosts.
+ * A host is matched exactly or as a dot-suffix, never by substring.
+ */
+private val ALLOWED_AUTH_HOSTS = listOf(
+    "apu.edu.my",
+    "login.microsoftonline.com",
+    "login.live.com",
+    "aadcdn.msftauth.net",
+    "acctcdn.msftauth.net",
+    "secure.aadcdn.microsoftonline-p.com",
+)
+
+/** Only https on an allowed sign-in host may load in the WebView; anything else is blocked. */
 fun isAllowedAuthUrl(url: String): Boolean {
     val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-    val host = uri.host ?: return false
-    return uri.scheme == "https" && (host == APU_DOMAIN || host.endsWith("." + APU_DOMAIN))
+    val host = uri.host?.lowercase(Locale.ENGLISH) ?: return false
+    if (uri.scheme != "https") return false
+    return ALLOWED_AUTH_HOSTS.any { allowed ->
+        host == allowed || host.endsWith("." + allowed)
+    }
 }
 
 /**
@@ -148,9 +174,7 @@ fun AuthScreen(
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                if (url != null && !shouldBlockAuthUrl(url)) {
-                                    page = page.finished()
-                                }
+                                page = page.finishedFor(url)
                             }
 
                             override fun onReceivedError(
@@ -177,7 +201,12 @@ fun AuthScreen(
                                 request: WebResourceRequest?,
                             ): Boolean {
                                 val target = request?.url?.toString().orEmpty()
-                                if (shouldBlockAuthUrl(target)) return true
+                                if (shouldBlockAuthUrl(target)) {
+                                    page = page.afterBlockedNavigation(
+                                        request?.isForMainFrame == true,
+                                    )
+                                    return true
+                                }
                                 return handleAuthRedirect(target, onCode)
                             }
 
