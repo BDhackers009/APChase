@@ -1,11 +1,17 @@
 package com.bdhackers.aputui
 
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -16,8 +22,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.bdhackers.aputui.engine.CampusClass
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.schedule.ALL_DAYS
+import com.bdhackers.aputui.schedule.ROOM_EMPTY
+import com.bdhackers.aputui.schedule.ROOM_LOAD_FAILED
+import com.bdhackers.aputui.schedule.ROOM_LOADING
 import com.bdhackers.aputui.schedule.TimetableScreen
 import com.bdhackers.aputui.schedule.TimetableUiState
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
@@ -48,8 +58,12 @@ class TimetableScreenTest {
         composeRule.onAllNodesWithText("TEST101").onFirst().assertIsDisplayed()
         composeRule.onAllNodesWithText("09:00 - 10:00").onFirst().assertIsDisplayed()
         composeRule
-            .onNodeWithText("Room TEST-ROOM · TEST-CAMPUS · Lecturer Synthetic lecturer")
+            .onNodeWithText("TEST-CAMPUS · Lecturer Synthetic lecturer")
             .assertIsDisplayed()
+        composeRule.onNodeWithText("Room TEST-ROOM").assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription("Room TEST-ROOM schedule")
+            .assertHasClickAction()
         composeRule.onNodeWithText("Mon, 30-Nov-2026 · MON").assertIsDisplayed()
         composeRule.onAllNodesWithText("TEST102").onFirst().assertIsDisplayed()
         composeRule.onAllNodesWithText("11:00 - 12:00").onFirst().assertIsDisplayed()
@@ -179,11 +193,130 @@ class TimetableScreenTest {
 
         composeRule.onAllNodesWithText("TEST101").onFirst().assertIsDisplayed()
         composeRule
-            .onNodeWithText("Room TEST-ROOM · TEST-CAMPUS · Lecturer Synthetic lecturer")
+            .onNodeWithText("TEST-CAMPUS · Lecturer Synthetic lecturer")
             .assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription("Room TEST-ROOM schedule")
+            .assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("Previous week").assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("Next week").assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("All").assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun tappingARoomChipReportsTheRoomAndTheClassWeekday() {
+        val opened = mutableListOf<Pair<String, String>>()
+        render(populatedState, onOpenRoom = { room, day -> opened += room to day })
+
+        composeRule.onNodeWithContentDescription("Room TEST-ROOM schedule").performClick()
+
+        assertEquals(listOf("TEST-ROOM" to "MON"), opened)
+    }
+
+    @Test
+    fun unusableRoomsShowAsTextWithoutAChip() {
+        val unusable = populatedState.copy(classes = listOf(mondayClass.copy(room = "TBA")))
+        render(unusable)
+
+        composeRule.onNodeWithText("Room TBA", substring = true).assertIsDisplayed()
+        composeRule
+            .onAllNodesWithContentDescription("Room TBA schedule")
+            .assertCountEquals(0)
+    }
+
+    @Test
+    fun roomModeShowsTheRoomHeaderSevenDayChipsAndThePinnedExit() {
+        var closed = 0
+        render(roomModeState, onCloseRoom = { closed += 1 })
+
+        composeRule.onNodeWithText("Room TEST-ROOM · Mon").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Show all classes")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+        listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").forEach { day ->
+            composeRule.onAllNodesWithText(day).onFirst().assertIsDisplayed()
+        }
+        composeRule.onAllNodesWithText("All").assertCountEquals(0)
+
+        composeRule.onNodeWithText("Show all classes").performClick()
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun roomModeListsClassesWithIntakeAndFreeGaps() {
+        render(roomModeState)
+
+        composeRule.onNodeWithText("TEST101").assertIsDisplayed()
+        composeRule
+            .onAllNodesWithText("Intake INTAKE-TEST", substring = true)
+            .onFirst()
+            .assertIsDisplayed()
+        composeRule.onAllNodesWithText("Free").onFirst().assertIsDisplayed()
+        composeRule.onNodeWithText("10:00 - 11:00").assertIsDisplayed()
+    }
+
+    @Test
+    fun roomModeEmptyDayUsesTheRoomCopy() {
+        render(roomModeState.copy(campusClasses = emptyList(), campusLoaded = true))
+
+        composeRule.onNodeWithText("No classes in this room for that day.").assertIsDisplayed()
+    }
+
+    @Test
+    fun roomModeShowsLoadingAndFailureCopy() {
+        var state by mutableStateOf(roomModeState.copy(roomLoading = true))
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TimetableScreen(
+                    state = state,
+                    onRefresh = {},
+                    onPreviousWeek = {},
+                    onNextWeek = {},
+                    onSelectDay = {},
+                    now = now,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText(ROOM_LOADING).assertIsDisplayed()
+
+        composeRule.runOnUiThread { state = roomModeState.copy(roomError = ROOM_LOAD_FAILED) }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(ROOM_LOAD_FAILED).assertIsDisplayed()
+    }
+
+    @Test
+    fun roomModeBadgesCurrentWeekCampusDataOnAnotherWeek() {
+        render(roomModeState.copy(week = "2026-12-07", currentWeek = "2026-11-30"))
+
+        composeRule.onNodeWithText("This week's campus data").assertIsDisplayed()
+        composeRule.onNodeWithText("Week of 7 Dec 2026").assertIsDisplayed()
+    }
+
+    @Test
+    fun backFromRoomModeReturnsToTheClassList() {
+        var closed = 0
+        var owner: androidx.activity.OnBackPressedDispatcherOwner? = null
+        composeRule.setContent {
+            owner = LocalOnBackPressedDispatcherOwner.current
+            ApuCompanionTheme {
+                TimetableScreen(
+                    state = roomModeState,
+                    onRefresh = {},
+                    onPreviousWeek = {},
+                    onNextWeek = {},
+                    onSelectDay = {},
+                    onCloseRoom = { closed += 1 },
+                    now = now,
+                )
+            }
+        }
+
+        composeRule.runOnUiThread { owner!!.onBackPressedDispatcher.onBackPressed() }
+
+        assertEquals(1, closed)
     }
 
     private fun render(
@@ -192,6 +325,8 @@ class TimetableScreenTest {
         onPreviousWeek: () -> Unit = {},
         onNextWeek: () -> Unit = {},
         onSelectDay: (String) -> Unit = {},
+        onOpenRoom: (String, String) -> Unit = { _, _ -> },
+        onCloseRoom: () -> Unit = {},
     ) {
         composeRule.setContent {
             ApuCompanionTheme {
@@ -201,6 +336,8 @@ class TimetableScreenTest {
                     onPreviousWeek = onPreviousWeek,
                     onNextWeek = onNextWeek,
                     onSelectDay = onSelectDay,
+                    onOpenRoom = onOpenRoom,
+                    onCloseRoom = onCloseRoom,
                     now = now,
                 )
             }
@@ -228,6 +365,35 @@ private val wednesdayClass = TimetableClass(
     weekday = "WED",
 )
 
+private val roomCampusClasses = listOf(
+    CampusClass(
+        intake = "INTAKE-TEST",
+        modid = "TEST101",
+        moduleName = null,
+        day = "MON",
+        location = "TEST-CAMPUS",
+        room = "TEST-ROOM",
+        lecturer = "Synthetic lecturer",
+        timeFrom = "9:00 AM",
+        timeTo = "10:00 AM",
+        timeFromIso = "09:00",
+        timeToIso = "10:00",
+    ),
+    CampusClass(
+        intake = "INTAKE-TEST",
+        modid = "TEST102",
+        moduleName = null,
+        day = "MON",
+        location = "TEST-CAMPUS",
+        room = "TEST-ROOM",
+        lecturer = "Another lecturer",
+        timeFrom = "11:00 AM",
+        timeTo = "12:00 PM",
+        timeFromIso = "11:00",
+        timeToIso = "12:00",
+    ),
+)
+
 private val populatedState = TimetableUiState(
     week = "2026-11-30",
     classes = listOf(mondayClass, wednesdayClass),
@@ -238,3 +404,13 @@ private val populatedState = TimetableUiState(
     stale = false,
     loading = false,
 )
+
+private val roomModeState = populatedState.copy(
+    room = "TEST-ROOM",
+    selectedDay = "MON",
+    previousDay = ALL_DAYS,
+    campusLoaded = true,
+    currentWeek = "2026-11-30",
+    campusClasses = roomCampusClasses,
+)
+

@@ -1,5 +1,6 @@
 package com.bdhackers.aputui.schedule
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardEmpty
 import com.bdhackers.aputui.ui.theme.BoardHeader
 import com.bdhackers.aputui.ui.theme.BoardNotice
+import com.bdhackers.aputui.ui.theme.BoardPill
 import com.bdhackers.aputui.ui.theme.BoardProgress
 import com.bdhackers.aputui.ui.theme.BoardRow
 import com.bdhackers.aputui.ui.theme.BoardScreen
@@ -47,8 +49,12 @@ fun TimetableScreen(
     onPreviousWeek: () -> Unit,
     onNextWeek: () -> Unit,
     onSelectDay: (String) -> Unit,
+    onOpenRoom: (String, String) -> Unit = { _, _ -> },
+    onCloseRoom: () -> Unit = {},
     now: OffsetDateTime = OffsetDateTime.now(ApuZone),
 ) {
+    BackHandler(enabled = state.room != null, onBack = onCloseRoom)
+
     PullToRefreshBox(
         isRefreshing = state.loading,
         onRefresh = onRefresh,
@@ -56,7 +62,11 @@ fun TimetableScreen(
     ) {
     BoardScreen(modifier = Modifier.fillMaxSize()) {
         BoardHeader(
-            title = "Timetable",
+            title = if (state.room != null) {
+                "Room ${state.room} · ${dayLabel(state.selectedDay)}"
+            } else {
+                "Timetable"
+            },
             note = "Week of ${weekLabel(state.week)}",
             onHardRefresh = onHardRefresh,
         )
@@ -113,22 +123,62 @@ fun TimetableScreen(
             }
         }
 
-        BoardSection(
-            index = "01",
-            title = "Classes",
-            trailing = "Today ${now.format(TodayFormat)}",
-        )
+        if (state.room != null) {
+            if (!state.roomIsCurrentWeek) {
+                BoardPill(text = "This week's campus data", tone = BoardTone.Caution)
+            }
 
-        if (!state.loading && state.visibleClasses.isEmpty()) {
-            BoardEmpty("No classes for the week of ${weekLabel(state.week)}.")
-        }
+            BoardSection(
+                index = "01",
+                title = "Room schedule",
+                trailing = dayLabel(state.selectedDay),
+            )
 
-        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            items(
-                items = state.visibleClasses,
-                key = { klass -> classKey(klass) },
-            ) { klass ->
-                ClassRow(klass = klass)
+            BoardAction(
+                label = "Show all classes",
+                onClick = onCloseRoom,
+                variant = BoardActionVariant.Primary,
+            )
+
+            when {
+                state.roomError != null -> {
+                    BoardNotice(message = state.roomError, tone = BoardTone.Alert)
+                }
+                state.roomLoading || !state.campusLoaded -> {
+                    BoardNotice(message = ROOM_LOADING)
+                }
+                state.roomRows.isEmpty() -> {
+                    BoardEmpty(ROOM_EMPTY)
+                }
+                else -> {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        items(items = state.roomRows, key = { row -> row.key }) { row ->
+                            when (row) {
+                                is RoomRow.Class -> RoomClassRow(row)
+                                is RoomRow.Free -> RoomFreeRow(row)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            BoardSection(
+                index = "01",
+                title = "Classes",
+                trailing = "Today ${now.format(TodayFormat)}",
+            )
+
+            if (!state.loading && state.visibleClasses.isEmpty()) {
+                BoardEmpty("No classes for the week of ${weekLabel(state.week)}.")
+            }
+
+            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                items(
+                    items = state.visibleClasses,
+                    key = { klass -> classKey(klass) },
+                ) { klass ->
+                    ClassRow(klass = klass, onOpenRoom = onOpenRoom)
+                }
             }
         }
     }
@@ -136,17 +186,31 @@ fun TimetableScreen(
 }
 
 @Composable
-private fun ClassRow(klass: TimetableClass) {
+private fun ClassRow(klass: TimetableClass, onOpenRoom: (String, String) -> Unit) {
     val palette = boardPalette()
+    val room = klass.room.trim()
+    val hasRoomChip = isSelectableRoom(room)
     Column(modifier = Modifier.fillMaxWidth()) {
         BoardRow(
             leading = klass.time.ifBlank { "Time unavailable" },
             value = klass.module.ifBlank { "Untitled class" },
             trailing = listOfNotNull(
-                "Room ${klass.room}",
+                room.takeIf { it.isNotEmpty() && !hasRoomChip }?.let { "Room $it" },
                 klass.loc.takeIf { it.isNotBlank() },
                 klass.lecturer.takeIf { it.isNotBlank() }?.let { "Lecturer $it" },
             ).joinToString(separator = " · "),
+            actions = if (hasRoomChip) {
+                {
+                    BoardAction(
+                        label = "Room $room",
+                        onClick = { onOpenRoom(room, klass.weekday) },
+                        variant = BoardActionVariant.Filter,
+                        contentDescription = "Room $room schedule",
+                    )
+                }
+            } else {
+                null
+            },
         )
         Text(
             text = listOfNotNull(
@@ -158,6 +222,23 @@ private fun ClassRow(klass: TimetableClass) {
             modifier = Modifier.padding(start = 76.dp, bottom = 8.dp),
         )
     }
+}
+
+@Composable
+private fun RoomClassRow(row: RoomRow.Class) {
+    BoardRow(
+        leading = row.time,
+        value = row.module,
+        trailing = listOfNotNull(
+            row.intake.takeIf { it.isNotBlank() }?.let { "Intake $it" },
+            row.lecturer?.let { "Lecturer $it" },
+        ).joinToString(separator = " · ").ifBlank { null },
+    )
+}
+
+@Composable
+private fun RoomFreeRow(row: RoomRow.Free) {
+    BoardRow(leading = row.time, value = "Free")
 }
 
 private fun classKey(klass: TimetableClass): String =
