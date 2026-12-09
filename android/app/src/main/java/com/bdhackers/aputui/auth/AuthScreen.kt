@@ -3,15 +3,18 @@ package com.bdhackers.aputui.auth
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
+import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,13 +29,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.bdhackers.aputui.ui.theme.BoardAction
 import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardBody
+import com.bdhackers.aputui.ui.theme.BoardLabel
 import com.bdhackers.aputui.ui.theme.BoardNotice
 import com.bdhackers.aputui.ui.theme.BoardProgress
+import com.bdhackers.aputui.ui.theme.BoardRule
 import com.bdhackers.aputui.ui.theme.BoardTitle
 import com.bdhackers.aputui.ui.theme.BoardTone
 import com.bdhackers.aputui.ui.theme.boardPalette
@@ -40,11 +46,11 @@ import java.io.ByteArrayInputStream
 import java.util.Locale
 import kotlinx.coroutines.delay
 
-internal enum class AuthPageStatus { Loading, Ready, Failed, TimedOut }
+internal enum class AuthPageStatus { Loading, Ready, Failed, TimedOut, Locked }
 
 /**
- * The sign-in page state as a value, so the timeout and retry transitions are testable
- * without a WebView. Snapshot state in the screen wraps this; every transition is pure.
+ * The sign-in page state as a value, so the timeout, lock and retry transitions are
+ * testable without a WebView. Snapshot state in the screen wraps this; transitions are pure.
  */
 internal data class AuthPageState(
     val status: AuthPageStatus = AuthPageStatus.Loading,
@@ -53,7 +59,11 @@ internal data class AuthPageState(
     fun started(): AuthPageState = copy(status = AuthPageStatus.Loading)
 
     fun finished(): AuthPageState =
-        if (status == AuthPageStatus.Failed) this else copy(status = AuthPageStatus.Ready)
+        if (status == AuthPageStatus.Failed || status == AuthPageStatus.Locked) {
+            this
+        } else {
+            copy(status = AuthPageStatus.Ready)
+        }
 
     /** A page only counts as loaded when it finished on one of the allowed sign-in hosts. */
     fun finishedFor(url: String?): AuthPageState =
@@ -65,6 +75,8 @@ internal data class AuthPageState(
 
     fun failed(): AuthPageState = copy(status = AuthPageStatus.Failed)
 
+    fun locked(): AuthPageState = copy(status = AuthPageStatus.Locked)
+
     fun timedOut(): AuthPageState =
         if (status == AuthPageStatus.Loading) copy(status = AuthPageStatus.TimedOut) else this
 
@@ -72,14 +84,50 @@ internal data class AuthPageState(
     fun retry(): AuthPageState = AuthPageState(status = AuthPageStatus.Loading, attempt = attempt + 1)
 }
 
+/**
+ * The retry cooldown as a value. Time is passed in so the transition is testable without a
+ * clock or a coroutine.
+ */
+internal data class AuthRetryState(val readyAtMillis: Long? = null) {
+    fun start(nowMillis: Long, cooldownMillis: Long): AuthRetryState =
+        AuthRetryState(readyAtMillis = nowMillis + cooldownMillis)
+
+    fun finish(): AuthRetryState = AuthRetryState()
+
+    fun isBlocked(nowMillis: Long): Boolean =
+        readyAtMillis != null && nowMillis < readyAtMillis
+}
+
 internal const val AUTH_TIMED_OUT_MESSAGE =
     "APU sign-in didn't load. Check your connection and try again."
+internal const val AUTH_PAUSED_MESSAGE =
+    "APU has paused sign-in for a moment. Wait a few minutes and try again."
+internal const val AUTH_RETRY_WAIT_MESSAGE = "Wait a moment before trying again."
+internal const val AUTH_HEADER_TAG = "auth_header"
+internal const val AUTH_WEBVIEW_TAG = "auth_webview"
+
 private const val AUTH_TIMEOUT_MILLIS = 20_000L
+private const val AUTH_RETRY_COOLDOWN_MILLIS = 10_000L
+
+/** Reads the visible page text only to classify it; the text is never stored or rendered. */
+private const val PAGE_TEXT_PROBE = "document.body ? document.body.innerText : ''"
 
 internal fun authPageFailureText(status: AuthPageStatus): String = when (status) {
     AuthPageStatus.TimedOut -> AUTH_TIMED_OUT_MESSAGE
     AuthPageStatus.Failed -> describeAuthFailure(AuthStep.PageLoad)
+    AuthPageStatus.Locked -> AUTH_PAUSED_MESSAGE
     else -> ""
+}
+
+/** Matches only Microsoft's temporary-lock phrase, never any other page text. */
+internal fun isTemporarilyLockedPage(text: String?): Boolean =
+    text?.contains("temporarily locked", ignoreCase = true) == true
+
+/** Third-party cookies are required for the Microsoft SSO challenge to complete. */
+internal fun prepareAuthWebView(webView: WebView) {
+    runCatching {
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+    }
 }
 
 private val redirectHosts = setOf("apspace.apu.edu.my", "www.apspace.apu.edu.my")
@@ -130,9 +178,20 @@ fun handleAuthRedirect(url: String, onCode: (String) -> Unit): Boolean {
 }
 
 @Composable
-internal fun AuthPageNotice(message: String, onRetry: () -> Unit) {
+internal fun AuthPageNotice(
+    message: String,
+    retryBlocked: Boolean = false,
+    onRetry: () -> Unit,
+) {
     BoardNotice(message = message, tone = BoardTone.Alert)
-    BoardAction(label = "Retry", onClick = onRetry)
+    if (retryBlocked) {
+        Text(
+            text = AUTH_RETRY_WAIT_MESSAGE,
+            style = BoardLabel,
+            color = boardPalette().muted,
+        )
+    }
+    BoardAction(label = "Retry", onClick = onRetry, enabled = !retryBlocked)
 }
 
 @Composable
@@ -143,9 +202,12 @@ fun AuthScreen(
     error: String? = null,
     busy: Boolean = false,
     timeoutMillis: Long = AUTH_TIMEOUT_MILLIS,
+    retryCooldownMillis: Long = AUTH_RETRY_COOLDOWN_MILLIS,
+    prepareWebView: (WebView) -> Unit = ::prepareAuthWebView,
 ) {
     val palette = boardPalette()
     var page by remember { mutableStateOf(AuthPageState()) }
+    var retryState by remember { mutableStateOf(AuthRetryState()) }
 
     // A page that never reports back must not leave the screen blank forever.
     LaunchedEffect(page.attempt, page.status) {
@@ -154,84 +216,33 @@ fun AuthScreen(
         page = page.timedOut()
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        key(page.attempt) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { context: Context ->
-                    WebView(context).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.javaScriptCanOpenWindowsAutomatically = false
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                page = if (shouldBlockAuthUrl(url)) {
-                                    view?.stopLoading()
-                                    page.failed()
-                                } else {
-                                    page.started()
-                                }
-                            }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                page = page.finishedFor(url)
-                            }
-
-                            override fun onReceivedError(
-                                view: WebView?,
-                                request: WebResourceRequest?,
-                                error: WebResourceError?,
-                            ) {
-                                if (request?.isForMainFrame == true) {
-                                    page = page.failed()
-                                }
-                            }
-
-                            override fun onRenderProcessGone(
-                                view: WebView?,
-                                detail: RenderProcessGoneDetail?,
-                            ): Boolean {
-                                // The renderer died; the Retry action rebuilds the WebView.
-                                page = page.failed()
-                                return true
-                            }
-
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?,
-                            ): Boolean {
-                                val target = request?.url?.toString().orEmpty()
-                                if (shouldBlockAuthUrl(target)) {
-                                    page = page.afterBlockedNavigation(
-                                        request?.isForMainFrame == true,
-                                    )
-                                    return true
-                                }
-                                return handleAuthRedirect(target, onCode)
-                            }
-
-                            override fun shouldInterceptRequest(
-                                view: WebView?,
-                                request: WebResourceRequest?,
-                            ): WebResourceResponse? {
-                                val target = request?.url?.toString()
-                                if (!shouldBlockAuthUrl(target)) return null
-                                return WebResourceResponse(
-                                    "text/plain",
-                                    "utf-8",
-                                    ByteArrayInputStream(ByteArray(0)),
-                                )
-                            }
-                        }
-                        loadUrl(loginUrl)
-                    }
-                },
-                update = {},
-            )
+    // A failed page cannot be hammered with Retry.
+    LaunchedEffect(page.status) {
+        when (page.status) {
+            AuthPageStatus.Failed, AuthPageStatus.TimedOut, AuthPageStatus.Locked -> {
+                retryState = AuthRetryState()
+                    .start(SystemClock.elapsedRealtime(), retryCooldownMillis)
+                delay(retryCooldownMillis)
+                retryState = retryState.finish()
+            }
+            else -> retryState = retryState.finish()
         }
-        Column(modifier = Modifier.fillMaxSize()) {
+    }
+
+    val retryBlocked = retryState.isBlocked(SystemClock.elapsedRealtime())
+
+    // The header is a normal, opaque block above the page; the form can never draw under it.
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.paper)
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .testTag(AUTH_HEADER_TAG),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -258,14 +269,109 @@ fun AuthScreen(
                     Text(text = "Loading APU sign in...", style = BoardBody, color = palette.muted)
                 }
                 AuthPageStatus.Ready -> Unit
-                AuthPageStatus.Failed, AuthPageStatus.TimedOut -> AuthPageNotice(
-                    message = authPageFailureText(page.status),
-                    onRetry = { page = page.retry() },
-                )
+                AuthPageStatus.Failed, AuthPageStatus.TimedOut, AuthPageStatus.Locked ->
+                    AuthPageNotice(
+                        message = authPageFailureText(page.status),
+                        retryBlocked = retryBlocked,
+                        onRetry = { page = page.retry() },
+                    )
             }
             error?.let { BoardNotice(message = it, tone = BoardTone.Alert) }
+            BoardRule()
+        }
 
-            Spacer(modifier = Modifier.weight(1f))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .testTag(AUTH_WEBVIEW_TAG),
+        ) {
+            key(page.attempt) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context: Context ->
+                        WebView(context).apply {
+                            prepareWebView(this)
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.javaScriptCanOpenWindowsAutomatically = false
+                            webViewClient = object : WebViewClient() {
+                                override fun onPageStarted(
+                                    view: WebView?,
+                                    url: String?,
+                                    favicon: Bitmap?,
+                                ) {
+                                    page = if (shouldBlockAuthUrl(url)) {
+                                        view?.stopLoading()
+                                        page.failed()
+                                    } else {
+                                        page.started()
+                                    }
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    page = page.finishedFor(url)
+                                    if (url != null && !shouldBlockAuthUrl(url)) {
+                                        view?.evaluateJavascript(PAGE_TEXT_PROBE) { result ->
+                                            if (isTemporarilyLockedPage(result)) {
+                                                page = page.locked()
+                                            }
+                                        }
+                                    }
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?,
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        page = page.failed()
+                                    }
+                                }
+
+                                override fun onRenderProcessGone(
+                                    view: WebView?,
+                                    detail: RenderProcessGoneDetail?,
+                                ): Boolean {
+                                    // The renderer died; the Retry action rebuilds the WebView.
+                                    page = page.failed()
+                                    return true
+                                }
+
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean {
+                                    val target = request?.url?.toString().orEmpty()
+                                    if (shouldBlockAuthUrl(target)) {
+                                        page = page.afterBlockedNavigation(
+                                            request?.isForMainFrame == true,
+                                        )
+                                        return true
+                                    }
+                                    return handleAuthRedirect(target, onCode)
+                                }
+
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): WebResourceResponse? {
+                                    val target = request?.url?.toString()
+                                    if (!shouldBlockAuthUrl(target)) return null
+                                    return WebResourceResponse(
+                                        "text/plain",
+                                        "utf-8",
+                                        ByteArrayInputStream(ByteArray(0)),
+                                    )
+                                }
+                            }
+                            loadUrl(loginUrl)
+                        }
+                    },
+                    update = {},
+                )
+            }
         }
     }
 }

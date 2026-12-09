@@ -1,14 +1,28 @@
 package com.bdhackers.aputui
 
 import android.net.Uri
+import android.webkit.WebView
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
 import com.bdhackers.aputui.auth.APU_LOGIN_URL
+import com.bdhackers.aputui.auth.AUTH_HEADER_TAG
+import com.bdhackers.aputui.auth.AUTH_PAUSED_MESSAGE
+import com.bdhackers.aputui.auth.AUTH_RETRY_WAIT_MESSAGE
 import com.bdhackers.aputui.auth.AUTH_TIMED_OUT_MESSAGE
+import com.bdhackers.aputui.auth.AUTH_WEBVIEW_TAG
 import com.bdhackers.aputui.auth.AuthPageNotice
 import com.bdhackers.aputui.auth.AuthScreen
 import com.bdhackers.aputui.auth.authPageFailureText
@@ -16,8 +30,11 @@ import com.bdhackers.aputui.auth.AuthPageStatus
 import com.bdhackers.aputui.auth.extractAuthCode
 import com.bdhackers.aputui.auth.handleAuthRedirect
 import com.bdhackers.aputui.auth.isAllowedAuthUrl
+import com.bdhackers.aputui.auth.prepareAuthWebView
 import com.bdhackers.aputui.auth.shouldBlockAuthUrl
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
+import com.bdhackers.aputui.ui.theme.boardPalette
+import org.robolectric.Shadows
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -27,9 +44,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AuthScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -87,6 +106,92 @@ class AuthScreenTest {
                 .isNotEmpty()
         }
         composeRule.onNodeWithText("Retry").assertIsDisplayed()
+    }
+
+    @Test
+    fun thirdPartyCookiesArePreparedBeforeThePageLoads() {
+        val prepared = mutableListOf<WebView>()
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AuthScreen(
+                    onCode = {},
+                    onCancel = {},
+                    prepareWebView = { webView ->
+                        prepared += webView
+                        assertNull(Shadows.shadowOf(webView).lastLoadedUrl)
+                    },
+                )
+            }
+        }
+
+        assertEquals(1, prepared.size)
+    }
+
+    @Test
+    fun preparingAWebViewEnablesThirdPartyCookiesWithoutThrowing() {
+        val webView = WebView(ApplicationProvider.getApplicationContext())
+
+        prepareAuthWebView(webView)
+    }
+
+    @Test
+    fun theHeaderAndCancelSitAboveTheWebView() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AuthScreen(onCode = {}, onCancel = {}, timeoutMillis = 600_000L)
+            }
+        }
+
+        val header = composeRule.onNodeWithTag(AUTH_HEADER_TAG).getUnclippedBoundsInRoot()
+        val web = composeRule.onNodeWithTag(AUTH_WEBVIEW_TAG).getUnclippedBoundsInRoot()
+        val cancel = composeRule.onNodeWithText("Cancel").getUnclippedBoundsInRoot()
+
+        assertTrue(header.bottom.value <= web.top.value + 1f)
+        assertTrue(cancel.bottom.value <= web.top.value + 1f)
+        assertTrue((web.bottom - web.top).value > 0f)
+    }
+
+    @Test
+    fun theHeaderHasAnOpaquePaperBackground() {
+        var paper: Color? = null
+        composeRule.setContent {
+            ApuCompanionTheme {
+                paper = boardPalette().paper
+                AuthScreen(onCode = {}, onCancel = {}, timeoutMillis = 600_000L)
+            }
+        }
+
+        val image = composeRule.onNodeWithTag(AUTH_HEADER_TAG).captureToImage()
+        val pixel = image.toPixelMap()[2, 2]
+
+        assertEquals(requireNotNull(paper).toArgb(), pixel.toArgb())
+    }
+
+    @Test
+    fun retryWaitsAMomentAfterATimedOutPage() {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AuthScreen(
+                    onCode = {},
+                    onCancel = {},
+                    timeoutMillis = 50L,
+                    retryCooldownMillis = 300L,
+                )
+            }
+        }
+
+        composeRule.mainClock.advanceTimeBy(100)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText(AUTH_RETRY_WAIT_MESSAGE).assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").assertIsNotEnabled()
+
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithText(AUTH_RETRY_WAIT_MESSAGE).assertCountEquals(0)
+        composeRule.onNodeWithText("Retry").assertIsEnabled()
     }
 
     @Test
