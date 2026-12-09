@@ -105,6 +105,7 @@ internal const val AUTH_PAUSED_MESSAGE =
 internal const val AUTH_RETRY_WAIT_MESSAGE = "Wait a moment before trying again."
 internal const val AUTH_HEADER_TAG = "auth_header"
 internal const val AUTH_WEBVIEW_TAG = "auth_webview"
+internal const val AUTH_PAGE_TAG = "auth_page"
 
 private const val AUTH_TIMEOUT_MILLIS = 20_000L
 private const val AUTH_RETRY_COOLDOWN_MILLIS = 10_000L
@@ -195,7 +196,7 @@ internal fun AuthPageNotice(
 }
 
 @Composable
-fun AuthScreen(
+internal fun AuthScreen(
     onCode: (String) -> Unit,
     onCancel: () -> Unit,
     loginUrl: String = APU_LOGIN_URL,
@@ -204,9 +205,10 @@ fun AuthScreen(
     timeoutMillis: Long = AUTH_TIMEOUT_MILLIS,
     retryCooldownMillis: Long = AUTH_RETRY_COOLDOWN_MILLIS,
     prepareWebView: (WebView) -> Unit = ::prepareAuthWebView,
+    initialPage: AuthPageState = AuthPageState(),
 ) {
     val palette = boardPalette()
-    var page by remember { mutableStateOf(AuthPageState()) }
+    var page by remember { mutableStateOf(initialPage) }
     var retryState by remember { mutableStateOf(AuthRetryState()) }
 
     // A page that never reports back must not leave the screen blank forever.
@@ -284,93 +286,97 @@ fun AuthScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .background(palette.paper)
                 .testTag(AUTH_WEBVIEW_TAG),
         ) {
-            key(page.attempt) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { context: Context ->
-                        WebView(context).apply {
-                            prepareWebView(this)
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.javaScriptCanOpenWindowsAutomatically = false
-                            webViewClient = object : WebViewClient() {
-                                override fun onPageStarted(
-                                    view: WebView?,
-                                    url: String?,
-                                    favicon: Bitmap?,
-                                ) {
-                                    page = if (shouldBlockAuthUrl(url)) {
-                                        view?.stopLoading()
-                                        page.failed()
-                                    } else {
-                                        page.started()
+            // Never leave Chromium's own error page (raw URL, net:: codes) on screen.
+            if (page.status == AuthPageStatus.Loading || page.status == AuthPageStatus.Ready) {
+                key(page.attempt) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize().testTag(AUTH_PAGE_TAG),
+                        factory = { context: Context ->
+                            WebView(context).apply {
+                                prepareWebView(this)
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.javaScriptCanOpenWindowsAutomatically = false
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageStarted(
+                                        view: WebView?,
+                                        url: String?,
+                                        favicon: Bitmap?,
+                                    ) {
+                                        page = if (shouldBlockAuthUrl(url)) {
+                                            view?.stopLoading()
+                                            page.failed()
+                                        } else {
+                                            page.started()
+                                        }
                                     }
-                                }
 
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    page = page.finishedFor(url)
-                                    if (url != null && !shouldBlockAuthUrl(url)) {
-                                        view?.evaluateJavascript(PAGE_TEXT_PROBE) { result ->
-                                            if (isTemporarilyLockedPage(result)) {
-                                                page = page.locked()
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        page = page.finishedFor(url)
+                                        if (url != null && !shouldBlockAuthUrl(url)) {
+                                            view?.evaluateJavascript(PAGE_TEXT_PROBE) { result ->
+                                                if (isTemporarilyLockedPage(result)) {
+                                                    page = page.locked()
+                                                }
                                             }
                                         }
                                     }
-                                }
 
-                                override fun onReceivedError(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                    error: WebResourceError?,
-                                ) {
-                                    if (request?.isForMainFrame == true) {
-                                        page = page.failed()
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?,
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            page = page.failed()
+                                        }
                                     }
-                                }
 
-                                override fun onRenderProcessGone(
-                                    view: WebView?,
-                                    detail: RenderProcessGoneDetail?,
-                                ): Boolean {
-                                    // The renderer died; the Retry action rebuilds the WebView.
-                                    page = page.failed()
-                                    return true
-                                }
-
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                ): Boolean {
-                                    val target = request?.url?.toString().orEmpty()
-                                    if (shouldBlockAuthUrl(target)) {
-                                        page = page.afterBlockedNavigation(
-                                            request?.isForMainFrame == true,
-                                        )
+                                    override fun onRenderProcessGone(
+                                        view: WebView?,
+                                        detail: RenderProcessGoneDetail?,
+                                    ): Boolean {
+                                        // The renderer died; the Retry action rebuilds the WebView.
+                                        page = page.failed()
                                         return true
                                     }
-                                    return handleAuthRedirect(target, onCode)
-                                }
 
-                                override fun shouldInterceptRequest(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                ): WebResourceResponse? {
-                                    val target = request?.url?.toString()
-                                    if (!shouldBlockAuthUrl(target)) return null
-                                    return WebResourceResponse(
-                                        "text/plain",
-                                        "utf-8",
-                                        ByteArrayInputStream(ByteArray(0)),
-                                    )
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): Boolean {
+                                        val target = request?.url?.toString().orEmpty()
+                                        if (shouldBlockAuthUrl(target)) {
+                                            page = page.afterBlockedNavigation(
+                                                request?.isForMainFrame == true,
+                                            )
+                                            return true
+                                        }
+                                        return handleAuthRedirect(target, onCode)
+                                    }
+
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): WebResourceResponse? {
+                                        val target = request?.url?.toString()
+                                        if (!shouldBlockAuthUrl(target)) return null
+                                        return WebResourceResponse(
+                                            "text/plain",
+                                            "utf-8",
+                                            ByteArrayInputStream(ByteArray(0)),
+                                        )
+                                    }
                                 }
+                                loadUrl(loginUrl)
                             }
-                            loadUrl(loginUrl)
-                        }
-                    },
-                    update = {},
-                )
+                        },
+                        update = {},
+                    )
+                }
             }
         }
     }

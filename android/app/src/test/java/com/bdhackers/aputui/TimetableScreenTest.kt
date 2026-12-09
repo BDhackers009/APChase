@@ -34,6 +34,7 @@ import com.bdhackers.aputui.schedule.ROOM_EMPTY
 import com.bdhackers.aputui.schedule.ROOM_LOAD_FAILED
 import com.bdhackers.aputui.schedule.ROOM_LOADING
 import com.bdhackers.aputui.schedule.ROOM_TIMES_UNAVAILABLE
+import com.bdhackers.aputui.schedule.ROOM_GAP_LABEL
 import com.bdhackers.aputui.schedule.TimetableScreen
 import com.bdhackers.aputui.schedule.TimetableUiState
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
@@ -265,6 +266,23 @@ class TimetableScreenTest {
         composeRule.onAllNodesWithText("No class").onFirst().assertIsDisplayed()
         composeRule.onAllNodesWithText("Free").assertCountEquals(0)
         composeRule.onNodeWithText("10:00 - 11:00").assertIsDisplayed()
+    }
+
+    @Test
+    fun everyRoomGapUsesTheSameNoClassLabel() {
+        render(roomModeState)
+
+        val gaps = composeRule.onAllNodesWithText(ROOM_GAP_LABEL).fetchSemanticsNodes()
+        assertEquals(3, gaps.size)
+        gaps.forEach { node ->
+            val text = node.config[androidx.compose.ui.semantics.SemanticsProperties.Text]
+                .joinToString("") { it.text }
+            assertEquals(ROOM_GAP_LABEL, text)
+        }
+
+        listOf("NO Class", "NO CLASS", "No Class").forEach { variant ->
+            composeRule.onAllNodesWithText(variant, substring = true).assertCountEquals(0)
+        }
     }
 
     @Test

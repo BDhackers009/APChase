@@ -271,7 +271,7 @@ private fun RoomFreeRow(row: RoomRow.Free) {
     BoardRow(
         leading = row.time,
         leadingOnTop = stacked,
-        value = "No class",
+        value = ROOM_GAP_LABEL,
         valueStyle = BoardBody,
         valueMuted = true,
     )

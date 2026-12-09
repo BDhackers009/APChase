@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -19,11 +20,13 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.bdhackers.aputui.auth.APU_LOGIN_URL
 import com.bdhackers.aputui.auth.AUTH_HEADER_TAG
+import com.bdhackers.aputui.auth.AUTH_PAGE_TAG
 import com.bdhackers.aputui.auth.AUTH_PAUSED_MESSAGE
 import com.bdhackers.aputui.auth.AUTH_RETRY_WAIT_MESSAGE
 import com.bdhackers.aputui.auth.AUTH_TIMED_OUT_MESSAGE
 import com.bdhackers.aputui.auth.AUTH_WEBVIEW_TAG
 import com.bdhackers.aputui.auth.AuthPageNotice
+import com.bdhackers.aputui.auth.AuthPageState
 import com.bdhackers.aputui.auth.AuthScreen
 import com.bdhackers.aputui.auth.authPageFailureText
 import com.bdhackers.aputui.auth.AuthPageStatus
@@ -192,6 +195,58 @@ class AuthScreenTest {
 
         composeRule.onAllNodesWithText(AUTH_RETRY_WAIT_MESSAGE).assertCountEquals(0)
         composeRule.onNodeWithText("Retry").assertIsEnabled()
+    }
+
+    @Test
+    fun theFailedStateHidesTheChromiumPageAndShowsOnlyOurCopy() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AuthScreen(
+                    onCode = {},
+                    onCancel = {},
+                    initialPage = AuthPageState(status = AuthPageStatus.Failed),
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithTag(AUTH_PAGE_TAG).assertCountEquals(0)
+        composeRule.onNodeWithText("Could not load the sign-in page. Check your connection and try again.")
+            .assertIsDisplayed()
+        listOf(
+            APU_LOGIN_URL,
+            "net::",
+            "ERR_",
+            "Webpage not available",
+            "could not be loaded",
+        ).forEach { raw ->
+            composeRule.onAllNodesWithText(raw, substring = true).assertCountEquals(0)
+        }
+    }
+
+    @Test
+    fun retryAfterAFailureBringsThePageBack() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AuthScreen(
+                    onCode = {},
+                    onCancel = {},
+                    initialPage = AuthPageState(status = AuthPageStatus.Failed),
+                    retryCooldownMillis = 0L,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Retry").performClick()
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag(AUTH_PAGE_TAG).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onAllNodesWithText(
+            "Could not load the sign-in page. Check your connection and try again.",
+        ).assertCountEquals(0)
     }
 
     @Test

@@ -10,6 +10,8 @@ const val ROOM_DAY_START_MINUTE = 7 * 60
 const val ROOM_DAY_END_MINUTE = 21 * 60 + 30
 
 const val ROOM_EMPTY = "No classes in this room for that day."
+/** One label for every head, inter and tail gap in a room schedule. */
+const val ROOM_GAP_LABEL = "No class"
 const val ROOM_TIMES_UNAVAILABLE = "Class times unavailable for this room."
 const val ROOM_LOADING = "Loading room schedule..."
 const val ROOM_LOAD_FAILED = "Could not load the room schedule. Refresh Timetable first."
