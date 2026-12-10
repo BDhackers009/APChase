@@ -86,7 +86,18 @@ if ($IsLinux) {
     $HostLibrary = Join-Path $Root "target/$Profile/libapu_ffi.dylib"
 }
 
-Invoke-Native "cargo" @("build", "--locked", "--profile", $Profile, "-p", "apu-ffi")
+# bindgen reads UniFFI metadata from host library symbols; strip removes them on Linux/macOS.
+$PreviousStrip = $env:CARGO_PROFILE_ANDROID_RELEASE_STRIP
+try {
+    $env:CARGO_PROFILE_ANDROID_RELEASE_STRIP = "false"
+    Invoke-Native "cargo" @("build", "--locked", "--profile", $Profile, "-p", "apu-ffi")
+} finally {
+    if ($null -eq $PreviousStrip) {
+        Remove-Item Env:CARGO_PROFILE_ANDROID_RELEASE_STRIP -ErrorAction SilentlyContinue
+    } else {
+        $env:CARGO_PROFILE_ANDROID_RELEASE_STRIP = $PreviousStrip
+    }
+}
 if (-not (Test-Path $HostLibrary)) {
     Fail "host cdylib was not produced"
 }

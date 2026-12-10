@@ -56,7 +56,8 @@ case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) HOST_LIBRARY="$ROOT/target/$PROFILE/apu_ffi.dll" ;;
 esac
 
-cargo build --locked --profile "$PROFILE" -p apu-ffi
+# bindgen reads UniFFI metadata from host library symbols; strip removes them on Linux/macOS.
+CARGO_PROFILE_ANDROID_RELEASE_STRIP=false cargo build --locked --profile "$PROFILE" -p apu-ffi
 [[ -f "$HOST_LIBRARY" ]] || fail "host cdylib was not produced"
 
 KOTLIN_SOURCE_ROOT="${APU_KOTLIN_SOURCE_ROOT:-$ROOT/android/app/src/main/java}"
