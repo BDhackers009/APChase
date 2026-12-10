@@ -318,6 +318,226 @@ class QuickLookupViewModelTest {
         assertEquals(2, repository.examQueries.count { it == "INTAKE-B" })
         assertEquals(0, repository.saveConfigCalls)
     }
+
+    @Test
+    fun separatorVariantResolvesToCampusCandidateVerbatim() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = StudentLookupFakeRepository(
+            campusClasses = listOf(campusClass.copy(intake = "APU1F2501XX(ISS)", modid = "XX101")),
+        )
+        val viewModel = QuickLookupViewModel(
+            repository,
+            clock = fixedClock,
+            store = FakeSavedLookupStore(),
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        viewModel.onQueryChange("apu1f2501xx iss")
+        viewModel.lookup()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals("APU1F2501XX(ISS)", state.identity?.intake)
+        assertEquals(listOf("XX101"), state.classes.map { it.module })
+        assertEquals(listOf("APU1F2501XX(ISS)"), repository.examQueries)
+        assertTrue(repository.profileQueries.isEmpty())
+        assertEquals(0, repository.saveConfigCalls)
+        assertTrue(state.suggestions.isEmpty())
+    }
+
+    @Test
+    fun unresolvedBareCodeShowsSuffixedSuggestionsAndChipLoadsThem() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = StudentLookupFakeRepository(
+            campusClasses = listOf(
+                campusClass.copy(intake = "APU1F2501XX(BIS)", modid = "BIS101"),
+                campusClass.copy(intake = "APU1F2501XX(ISS)", modid = "ISS101"),
+            ),
+        )
+        val viewModel = QuickLookupViewModel(
+            repository,
+            clock = fixedClock,
+            store = FakeSavedLookupStore(),
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        viewModel.onQueryChange("APU1F2501XX")
+        viewModel.lookup()
+        advanceUntilIdle()
+
+        var state = viewModel.state.value
+        assertEquals("APU1F2501XX", state.identity?.intake)
+        assertTrue(state.classes.isEmpty())
+        assertEquals(
+            listOf("APU1F2501XX(BIS)", "APU1F2501XX(ISS)"),
+            state.suggestions,
+        )
+
+        viewModel.useIntake(state.suggestions.first())
+        advanceUntilIdle()
+
+        state = viewModel.state.value
+        assertEquals("APU1F2501XX(BIS)", state.identity?.intake)
+        assertEquals(listOf("BIS101"), state.classes.map { it.module })
+        assertEquals("APU1F2501XX(BIS)", repository.examQueries.last())
+        assertTrue(state.suggestions.isEmpty())
+    }
+
+    @Test
+    fun gibberishKeepsLegacyIdentityAndEmptySuggestions() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = StudentLookupFakeRepository()
+        val viewModel = QuickLookupViewModel(
+            repository,
+            clock = fixedClock,
+            store = FakeSavedLookupStore(),
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        viewModel.onQueryChange("ZZZ9999ZZ")
+        viewModel.lookup()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals("ZZZ9999ZZ", state.identity?.intake)
+        assertTrue(state.classes.isEmpty())
+        assertTrue(state.suggestions.isEmpty())
+        assertNull(state.error)
+        assertEquals(listOf("ZZZ9999ZZ"), repository.examQueries)
+    }
+
+    @Test
+    fun campusFailureStillResolvesFromSavedPool() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = StudentLookupFakeRepository(failCampus = true)
+        val viewModel = QuickLookupViewModel(
+            repository,
+            clock = fixedClock,
+            store = FakeSavedLookupStore(listOf(SavedIntake("APU1F2501XX(ISS)", null))),
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        viewModel.onQueryChange("apu1f2501xx iss")
+        viewModel.lookup()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals("APU1F2501XX(ISS)", state.identity?.intake)
+        assertEquals(listOf("APU1F2501XX(ISS)"), repository.examQueries)
+        assertEquals("Couldn't load the timetable. Exams are shown.", state.dataError)
+        assertTrue(state.suggestions.isEmpty())
+    }
+
+    @Test
+    fun campusAndSavedMissKeepsLegacyIdentityAndStillQueriesExams() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = StudentLookupFakeRepository(failCampus = true, failLoadConfig = true)
+        val viewModel = QuickLookupViewModel(
+            repository,
+            clock = fixedClock,
+            store = FakeSavedLookupStore(),
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        viewModel.onQueryChange("apu1f2501xx iss")
+        viewModel.lookup()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals("APU1F2501XX ISS", state.identity?.intake)
+        assertEquals(listOf("APU1F2501XX ISS"), repository.examQueries)
+        assertTrue(state.suggestions.isEmpty())
+    }
+
+    @Test
+    fun tpModeIsNeverCanonicalisedOrSuggested() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = StudentLookupFakeRepository()
+        val viewModel = QuickLookupViewModel(
+            repository,
+            clock = fixedClock,
+            // Key-collides with the profile intake INTAKE-B (key INTAKEB): TP mode must ignore it.
+            store = FakeSavedLookupStore(listOf(SavedIntake("INTAKE B", null))),
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        viewModel.onQueryChange("tp123456")
+        viewModel.lookup()
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals("INTAKE-B", state.identity?.intake)
+        assertEquals(listOf("INTAKE-B" to "GROUP-B"), repository.timetableQueries)
+        assertTrue(state.suggestions.isEmpty())
+    }
+
+    @Test
+    fun selectingAnotherIntakeClearsSuggestions() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = StudentLookupFakeRepository(
+            campusClasses = listOf(
+                campusClass.copy(intake = "APU1F2501XX(ISS)", modid = "ISS101"),
+            ),
+        )
+        val viewModel = QuickLookupViewModel(
+            repository,
+            clock = fixedClock,
+            store = FakeSavedLookupStore(),
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        viewModel.onQueryChange("APU1F2501XX")
+        viewModel.lookup()
+        advanceUntilIdle()
+        assertEquals(listOf("APU1F2501XX(ISS)"), viewModel.state.value.suggestions)
+
+        viewModel.selectIntake("APU1F2501XX(ISS)")
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals("APU1F2501XX(ISS)", state.identity?.intake)
+        assertTrue(state.suggestions.isEmpty())
+    }
+
+    @Test
+    fun suggestionsAreClearedByClearOpenIntakeQueryChangeAndFreshLookup() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = StudentLookupFakeRepository(
+            campusClasses = listOf(
+                campusClass,
+                campusClass.copy(intake = "APU1F2501XX(ISS)", modid = "ISS101"),
+            ),
+        )
+        val viewModel = QuickLookupViewModel(
+            repository,
+            clock = fixedClock,
+            store = FakeSavedLookupStore(),
+            workDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        viewModel.onQueryChange("APU1F2501XX")
+        viewModel.lookup()
+        advanceUntilIdle()
+        assertEquals(listOf("APU1F2501XX(ISS)"), viewModel.state.value.suggestions)
+
+        viewModel.onQueryChange("APU")
+        assertTrue(viewModel.state.value.suggestions.isEmpty())
+
+        viewModel.clear()
+        assertTrue(viewModel.state.value.suggestions.isEmpty())
+        assertNull(viewModel.state.value.identity)
+
+        viewModel.onQueryChange("APU1F2501XX")
+        viewModel.lookup()
+        advanceUntilIdle()
+        assertEquals(listOf("APU1F2501XX(ISS)"), viewModel.state.value.suggestions)
+
+        viewModel.openIntake("UCFF2511CT")
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.suggestions.isEmpty())
+
+        viewModel.lookup()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.suggestions.isEmpty())
+    }
 }
 
 private val fixedClock = Clock.fixed(Instant.parse("2026-11-25T02:00:00Z"), ZoneOffset.UTC)
@@ -333,7 +553,7 @@ private val scienceClass = TimetableClass(
 )
 
 private val campusClass = CampusClass(
-    intake = "ucff2511ct",
+    intake = "UCFF2511CT",
     modid = "CAMPUS101",
     moduleName = "Synthetic campus class",
     day = "MONDAY",
@@ -389,6 +609,9 @@ private class FakeSavedLookupStore(initial: List<SavedIntake> = emptyList()) : S
 private class StudentLookupFakeRepository(
     private val failProfile: Boolean = false,
     private val campusClasses: List<CampusClass> = listOf(campusClass, otherCampusClass),
+    private val config: EngineConfig = EngineConfig(tp = "", intake = "", group = "", availableIntakes = emptyList()),
+    private val failCampus: Boolean = false,
+    private val failLoadConfig: Boolean = false,
 ) : ApuRepository {
     val profileQueries = mutableListOf<String>()
     val timetableQueries = mutableListOf<Pair<String, String>>()
@@ -398,7 +621,10 @@ private class StudentLookupFakeRepository(
     var campusCalls = 0
         private set
 
-    override suspend fun loadConfig(): EngineConfig = error("not used")
+    override suspend fun loadConfig(): EngineConfig {
+        if (failLoadConfig) throw IllegalStateException("no config")
+        return config
+    }
 
     override suspend fun saveConfig(config: EngineConfig) {
         saveConfigCalls += 1
@@ -436,6 +662,7 @@ private class StudentLookupFakeRepository(
 
     override suspend fun campusSchedule(forceRefresh: Boolean): CampusSnapshot {
         campusCalls += 1
+        if (failCampus) throw IllegalStateException("campus unavailable")
         return CampusSnapshot(
             classes = campusClasses,
             etag = null,

@@ -55,6 +55,7 @@ data class QuickLookupUiState(
     val loadingData: Boolean = false,
     val dataError: String? = null,
     val savedIntakes: List<SavedIntake> = emptyList(),
+    val suggestions: List<String> = emptyList(),
 ) {
     val days: List<String>
         get() = listOf(ALL_DAYS) + WEEKDAY_ORDER.filter { day ->
@@ -84,7 +85,7 @@ class QuickLookupViewModel(
     }
 
     fun onQueryChange(value: String) {
-        _state.update { it.copy(query = value, error = null) }
+        _state.update { it.copy(query = value, error = null, suggestions = emptyList()) }
     }
 
     fun selectSection(section: LookupSection) {
@@ -122,7 +123,7 @@ class QuickLookupViewModel(
             intake = code.trim().uppercase(),
             group = saved?.group.orEmpty(),
         )
-        _state.update { it.copy(query = identity.intake, error = null) }
+        _state.update { it.copy(query = identity.intake, error = null, suggestions = emptyList()) }
         if (job?.isActive == true) return
         job = viewModelScope.launch {
             _state.update { it.copy(resolving = false, identity = identity, availableIntakes = listOf(identity.intake)) }
@@ -145,6 +146,7 @@ class QuickLookupViewModel(
                 identity = identity,
                 availableIntakes = listOf(intake),
                 classes = emptyList(),
+                suggestions = emptyList(),
                 upcomingExams = emptyList(),
                 pastExams = emptyList(),
                 unknownExams = emptyList(),
@@ -174,6 +176,7 @@ class QuickLookupViewModel(
                     dataError = null,
                     identity = null,
                     classes = emptyList(),
+                    suggestions = emptyList(),
                     upcomingExams = emptyList(),
                     pastExams = emptyList(),
                     unknownExams = emptyList(),
@@ -207,7 +210,7 @@ class QuickLookupViewModel(
         val identity = _state.value.identity ?: return
         if (intake == identity.intake) return
         val next = identity.copy(intake = intake)
-        _state.update { it.copy(identity = next) }
+        _state.update { it.copy(identity = next, suggestions = emptyList()) }
         job?.cancel()
         job = viewModelScope.launch { loadData(next, currentWeek()) }
     }
@@ -248,19 +251,32 @@ class QuickLookupViewModel(
 
     private suspend fun loadData(identity: QuickLookupIdentity, week: String) {
         _state.update { it.copy(loadingData = true, dataError = null, week = week, selectedDay = ALL_DAYS) }
+        // Group-blank branch fetches the campus file once; pool and filter share it.
+        // Group branch (timetable-print) never fetches it — pool is saved+profile only.
+        val campusClasses: List<CampusClass>? = if (identity.group.isBlank()) {
+            capture { repository.campusSchedule(forceRefresh = false) }.getOrNull()?.classes
+        } else {
+            null
+        }
+        val effective = if (identity.tp == null) {
+            resolveIntake(identity, campusClasses)
+        } else {
+            ResolvedIntake(identity, emptyList())
+        }
         val timetableClasses = if (identity.group.isNotBlank()) {
-            capture { repository.refreshTimetable(identity.intake, identity.group, week) }
+            capture { repository.refreshTimetable(effective.identity.intake, identity.group, week) }
                 .getOrNull()?.classes
         } else {
-            capture { repository.campusSchedule(forceRefresh = false) }
-                .getOrNull()?.classes
-                ?.filter { it.intake.equals(identity.intake, ignoreCase = true) }
+            campusClasses
+                ?.filter { it.intake.equals(effective.identity.intake, ignoreCase = true) }
                 ?.map { it.toTimetableClass() }
         }
-        val examSnapshot = capture { repository.refreshExams(identity.intake) }.getOrNull()
+        val examSnapshot = capture { repository.refreshExams(effective.identity.intake) }.getOrNull()
         val groups = partition(examSnapshot?.exams.orEmpty(), clock.instant().atOffset(ApuZone))
         _state.update { current ->
             current.copy(
+                identity = effective.identity,
+                suggestions = effective.suggestions,
                 loadingData = false,
                 classes = timetableClasses.orEmpty().distinctClasses(),
                 upcomingExams = groups.upcoming,
@@ -274,6 +290,40 @@ class QuickLookupViewModel(
                 },
                 section = if (timetableClasses != null) LookupSection.Timetable else LookupSection.Exams,
             )
+        }
+    }
+
+    /**
+     * Intake mode only: build the candidate pool from already-fetched campus
+     * intakes, saved intakes and profile intakes, then apply the pure matcher.
+     * Resolution replaces the identity intake *before* any fetch above; an
+     * unresolved lookup keeps the typed identity (legacy behaviour).
+     */
+    private suspend fun resolveIntake(
+        identity: QuickLookupIdentity,
+        campusClasses: List<CampusClass>?,
+    ): ResolvedIntake {
+        val campusCodes = campusClasses.orEmpty()
+            .mapNotNull { it.intake?.trim()?.takeIf { code -> code.isNotEmpty() } }
+            .distinct()
+        val savedCodes = _state.value.savedIntakes.map { it.code }
+        val profileCodes = capture { repository.loadConfig() }.getOrNull()
+            ?.let { config -> listOf(config.intake) + config.availableIntakes }
+            .orEmpty()
+        val preferred = (savedCodes + profileCodes)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val candidates = (campusCodes + savedCodes + profileCodes)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .map { code -> IntakeCandidate(code, preferred = code in preferred) }
+        val match = matchIntake(identity.intake, candidates)
+        return if (match.resolved != null) {
+            ResolvedIntake(identity.copy(intake = match.resolved), emptyList())
+        } else {
+            ResolvedIntake(identity, match.suggestions)
         }
     }
 
@@ -337,6 +387,7 @@ class QuickLookupViewModel(
         }
 
     private data class Resolved(val identity: QuickLookupIdentity, val intakes: List<String>)
+    private data class ResolvedIntake(val identity: QuickLookupIdentity, val suggestions: List<String>)
     private data class ExamGroups(val upcoming: List<Exam>, val past: List<Exam>, val unknown: List<Exam>)
 
     companion object {
