@@ -401,7 +401,26 @@ fn parse_campus_json(text: &str) -> Result<Vec<ScheduledClass>> {
         return Err(CoreError::Parse);
     }
     match serde_json::from_str::<Vec<ScheduledClass>>(text) {
-        Ok(classes) => Ok(classes),
+        Ok(classes) => {
+            // Type-valid records can still be semantically unattributable (blank
+            // ROOM / unrecognised DAY): CampusIndex would silently skip them and
+            // the room could then read vacant. Fail the whole load closed instead.
+            for klass in &classes {
+                let room_ok = klass
+                    .room
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|room| !room.is_empty());
+                let day_ok = klass
+                    .day
+                    .as_deref()
+                    .is_some_and(|day| crate::campus::parse_weekday(day).is_some());
+                if !room_ok || !day_ok {
+                    return Err(CoreError::Parse);
+                }
+            }
+            Ok(classes)
+        }
         Err(_) => match serde_json::from_str::<Vec<serde_json::Value>>(text) {
             Ok(raw) => raw
                 .into_iter()
@@ -872,6 +891,17 @@ mod tests {
         assert!(super::parse_campus_json(r#"[{"ROOM":505,"DAY":"MON","TIME_FROM":"09:00 AM"}]"#).is_err());
         assert!(super::parse_campus_json(r#"[{"ROOM":"E-05-02","DAY":1,"TIME_FROM":"09:00 AM"}]"#).is_err());
         assert!(super::parse_campus_json(r#"["oops"]"#).is_err());
+        // Type-valid but semantically unattributable records also fail closed:
+        // CampusIndex would silently skip them and the room could read vacant.
+        assert!(super::parse_campus_json(
+            r#"[{"ROOM":"E-05-02","DAY":"FUNDAY","TIME_FROM":"09:00 AM","TIME_TO":"10:00 AM"}]"#
+        ).is_err());
+        assert!(super::parse_campus_json(
+            r#"[{"ROOM":"","DAY":"MON","TIME_FROM":"09:00 AM","TIME_TO":"10:00 AM"}]"#
+        ).is_err());
+        assert!(super::parse_campus_json(
+            r#"[{"ROOM":"E-05-02","TIME_FROM":"09:00 AM","TIME_TO":"10:00 AM"}]"#
+        ).is_err());
     }
 
     #[test]

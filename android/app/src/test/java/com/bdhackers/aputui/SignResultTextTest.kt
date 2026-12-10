@@ -106,6 +106,10 @@ class SignResultTextTest {
         assertEquals(copy, signErrorMessage("Too many attempts, slow down"))
         assertEquals(copy, signErrorMessage("RATE_LIMIT"))
         assertEquals(copy, signErrorMessage("sign limit reached"))
+        assertEquals(copy, signErrorMessage("HTTP 429"))
+        // Substrings inside unrelated words are not rate-limit signals.
+        assertEquals(SIGN_FALLBACK, signErrorMessage("A separate code has been generated"))
+        assertEquals(SIGN_FALLBACK, signErrorMessage("Unlimited attempts remaining"))
         // Specific known outcomes keep their copy ahead of the rate-limit branch.
         assertEquals(
             "Attendance was already marked for this class.",
