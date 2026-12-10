@@ -16,6 +16,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.bdhackers.aputui.banner.BreakBanner
+import com.bdhackers.aputui.banner.BreakSignals
+import com.bdhackers.aputui.banner.NO_CLASSES_TODAY
+import com.bdhackers.aputui.banner.NO_CLASSES_TODAY_DETAIL
+import com.bdhackers.aputui.banner.NO_CLASSES_WEEK
+import com.bdhackers.aputui.banner.NO_CLASSES_WEEK_DETAIL
+import com.bdhackers.aputui.banner.timetableBreakBanner
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.ui.theme.BoardBody
 import com.bdhackers.aputui.ui.theme.BoardAction
@@ -91,6 +98,32 @@ fun TimetableScreen(
                 } else {
                     BoardTone.Caution
                 },
+            )
+        }
+
+        val breakBanner = if (state.room == null) {
+            timetableBreakBanner(
+                now = now,
+                signals = BreakSignals(
+                    loading = state.loading,
+                    dataStale = state.stale,
+                    offline = state.offline,
+                    error = state.error,
+                    dataLoaded = state.hasSavedData,
+                ),
+                shownWeek = state.week,
+                currentWeek = state.currentWeek,
+                weekdayCodes = state.classes.map { it.weekday },
+            )
+        } else {
+            BreakBanner.None
+        }
+        if (breakBanner != BreakBanner.None) {
+            BoardNotice(
+                message = if (breakBanner == BreakBanner.Week) NO_CLASSES_WEEK else NO_CLASSES_TODAY,
+                detail = if (breakBanner == BreakBanner.Week) NO_CLASSES_WEEK_DETAIL
+                else NO_CLASSES_TODAY_DETAIL,
+                tone = BoardTone.Caution,
             )
         }
 
@@ -206,7 +239,7 @@ fun TimetableScreen(
                 }
             }
         } else if (state.viewMode == TimetableViewMode.Week) {
-            if (!state.loading && state.weekGroups.isEmpty()) {
+            if (!state.loading && state.weekGroups.isEmpty() && breakBanner != BreakBanner.Week) {
                 BoardEmpty("No classes for the week of ${weekLabel(state.week)}.")
             }
 
@@ -240,7 +273,7 @@ fun TimetableScreen(
                 trailing = "Today ${now.format(TodayFormat)}",
             )
 
-            if (!state.loading && state.visibleClasses.isEmpty()) {
+            if (!state.loading && state.visibleClasses.isEmpty() && breakBanner != BreakBanner.Week) {
                 BoardEmpty("No classes for the week of ${weekLabel(state.week)}.")
             }
 

@@ -27,6 +27,10 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.bdhackers.aputui.banner.NO_CLASSES_TODAY
+import com.bdhackers.aputui.banner.NO_CLASSES_TODAY_DETAIL
+import com.bdhackers.aputui.banner.NO_CLASSES_WEEK
+import com.bdhackers.aputui.banner.NO_CLASSES_WEEK_DETAIL
 import com.bdhackers.aputui.engine.CampusClass
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.schedule.ALL_DAYS
@@ -600,6 +604,74 @@ class TimetableScreenTest {
             .assertHeightIsAtLeast(48.dp)
     }
 
+    @Test
+    fun currentWeekEmptyWeekShowsTheWeekNoticeOnce() {
+        render(
+            populatedState.copy(classes = emptyList(), currentWeek = "2026-11-30", hasSavedData = true),
+        )
+        composeRule.onNodeWithText(NO_CLASSES_WEEK).assertIsDisplayed()
+        composeRule.onNodeWithText(NO_CLASSES_WEEK_DETAIL).assertIsDisplayed()
+        composeRule.onAllNodesWithText("No classes for the week of 30 Nov 2026.").assertCountEquals(0)
+    }
+
+    @Test
+    fun currentWeekDayWithoutClassesShowsTheTodayFormAndKeepsOtherDays() {
+        render(
+            populatedState.copy(
+                classes = listOf(wednesdayClass),
+                currentWeek = "2026-11-30",
+                hasSavedData = true,
+            ),
+        )
+        composeRule.onNodeWithText(NO_CLASSES_TODAY).assertIsDisplayed()
+        composeRule.onNodeWithText(NO_CLASSES_TODAY_DETAIL).assertIsDisplayed()
+        composeRule.onAllNodesWithText("TEST102").onFirst().assertIsDisplayed()
+    }
+
+    @Test
+    fun breakNoticeIsHiddenOutsideTheCurrentWeek() {
+        render(
+            populatedState.copy(
+                week = "2026-12-07",
+                currentWeek = "2026-11-30",
+                classes = emptyList(),
+                hasSavedData = true,
+            ),
+        )
+        composeRule.onAllNodesWithText(NO_CLASSES_WEEK).assertCountEquals(0)
+        composeRule.onNodeWithText("No classes for the week of 7 Dec 2026.").assertIsDisplayed()
+    }
+
+    @Test
+    fun breakNoticeIsHiddenOnWeekends() {
+        render(
+            populatedState.copy(classes = emptyList(), currentWeek = "2026-11-30", hasSavedData = true),
+            now = OffsetDateTime.parse("2026-12-05T10:00:00+08:00"),
+        )
+        composeRule.onAllNodesWithText(NO_CLASSES_WEEK).assertCountEquals(0)
+        composeRule.onNodeWithText("No classes for the week of 30 Nov 2026.").assertIsDisplayed()
+    }
+
+    @Test
+    fun breakNoticeIsHiddenInRoomMode() {
+        render(roomModeState.copy(classes = emptyList()))
+        composeRule.onAllNodesWithText(NO_CLASSES_TODAY).assertCountEquals(0)
+        composeRule.onAllNodesWithText(NO_CLASSES_WEEK).assertCountEquals(0)
+    }
+
+    @Test
+    fun breakNoticeIsHiddenWhileLoadingOrOffline() {
+        render(
+            populatedState.copy(
+                classes = emptyList(),
+                currentWeek = "2026-11-30",
+                hasSavedData = true,
+                loading = true,
+            ),
+        )
+        composeRule.onAllNodesWithText(NO_CLASSES_WEEK).assertCountEquals(0)
+    }
+
     private fun render(
         state: TimetableUiState,
         onRefresh: () -> Unit = {},
@@ -609,6 +681,7 @@ class TimetableScreenTest {
         onSelectViewMode: (TimetableViewMode) -> Unit = {},
         onOpenRoom: (String, String) -> Unit = { _, _ -> },
         onCloseRoom: () -> Unit = {},
+        now: OffsetDateTime = this.now,
     ) {
         composeRule.setContent {
             ApuCompanionTheme {
