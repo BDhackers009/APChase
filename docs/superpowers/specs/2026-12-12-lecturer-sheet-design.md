@@ -855,3 +855,46 @@ Risks/blockers:
   `lecturer_sam_account_name`. Auth-gated remains: the §6
   laptop-DevTools protocol (path/status/field-names/count only;
   no headers/cookies/tokens/bodies) is the remaining step.
+
+## Appendix B: authenticated probe results (2026-12-12) — Branch N fails strict rule
+
+Supervised probe executed differently from §6's laptop-DevTools protocol,
+by user direction ("go ahead"): the user was already signed into APSpace
+in the Tab A browser (their own session); the agent drove navigation
+only. No credentials entered, no mailto:/tel: links tapped, no values
+transcribed — counts/booleans only below.
+
+- **Session:** logged in; Staff Directory (`/staffs`) loaded directly.
+- **Lecturer set:** current-week (7 Dec 2026) APChase Timetable Week
+  view — 11 class rows, **7 distinct lecturers**, 0 TBA/blank rows.
+- **P2 Branch N (exact timetable name vs directory search): FAIL strict rule.**
+  Exact-unique 5/7, multiple/no-exact 2/7, not-found 0/7. Both failures:
+  results present but no exact-name row; top near-match differs by one
+  inserted patronymic token. N2 (drop leading title) on one failure:
+  unchanged. Caveat: UI search is relevance-ranked token search assessed
+  on visible screens (1 screen for one failure, 3 for the other), not an
+  exhaustive set computation — a set-level resolver test remains the
+  implementation-time proof either way.
+- **P2 Branch I: UNTESTED.** Listing `ID`/`CODE` values are not visible in the UI;
+  LECTID/SAM joins and the personal↔campus NAME bridge need a counts-only
+  debug probe (app Bearer) or in-session computation. Neither proven nor
+  refuted.
+- **P1 shape (UI-inferred, no network capture):** path pattern
+  `/staff/listing` (bundle-confirmed); status inferred 200 (directory data
+  rendered; unauthenticated 401 already proven in §4.2); top-level keys
+  and item count/byte size NOT captured (UI shows no count text).
+  Item field names rest on §4.1 template evidence. Payload bounds (P4)
+  remain unproven until a real fetch.
+- **P3 field presence:** staff-info pages sampled for 3 exact-unique
+  lecturers — EMAIL 3/3, LOCATION 3/3, TITLE 3/3 present; contact-number
+  composition present 3/3 but extension digits blank 3/3 (phone row per
+  §7.3 would read "Not available" for these records). Directory list rows
+  visibly carry name + email.
+- **Logcat:** 0 FATAL EXCEPTION.
+
+**Decision state:** per §6 decision rule, Branch N does not pass
+(100% unique required). Three honest continuations exist — debug-probe
+Branch I counts-only; amend the spec to partial exact-unique Branch N
+(5/7 coverage, no fuzzy matching, failures show not-found copy); or
+NO-GO. Recorded counts do not include any staff name/email/phone value.
+
