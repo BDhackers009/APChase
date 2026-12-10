@@ -59,6 +59,8 @@ fun signErrorMessage(raw: String?): String {
     return when {
         "record exist" in lower -> "Attendance was already marked for this class."
         "invalid otp" in lower -> "That code isn't valid. Ask your lecturer for a fresh code."
+        listOf("rate", "too many", "limit").any { it in lower } ->
+            "Too many sign attempts. Wait for a new code and try again."
         // Never echo server or GraphQL text back to the student.
         else -> SIGN_FALLBACK
     }

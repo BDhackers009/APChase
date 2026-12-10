@@ -99,6 +99,27 @@ class SignResultTextTest {
     }
 
     @Test
+    fun rateLimitSignalsBecomeActionableCopy() {
+        val copy = "Too many sign attempts. Wait for a new code and try again."
+
+        assertEquals(copy, signErrorMessage("GraphQL error: Rate limit exceeded"))
+        assertEquals(copy, signErrorMessage("Too many attempts, slow down"))
+        assertEquals(copy, signErrorMessage("RATE_LIMIT"))
+        assertEquals(copy, signErrorMessage("sign limit reached"))
+        // Specific known outcomes keep their copy ahead of the rate-limit branch.
+        assertEquals(
+            "Attendance was already marked for this class.",
+            signErrorMessage("Record exist - rate limit"),
+        )
+        assertEquals(
+            "That code isn't valid. Ask your lecturer for a fresh code.",
+            signErrorMessage("Invalid OTP - too many attempts"),
+        )
+        // Generic failures stay generic.
+        assertEquals(SIGN_FALLBACK, signErrorMessage("Something else failed."))
+    }
+
+    @Test
     fun offsetsAreConvertedToApuTimeBeforeFormatting() {
         val details = formatSignDetails(
             SignResult(
