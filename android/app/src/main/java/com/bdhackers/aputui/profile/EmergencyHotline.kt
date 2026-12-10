@@ -1,6 +1,6 @@
 package com.bdhackers.aputui.profile
 
-// Sources (verified 2026-12-12 (C2 re-verified 2026-12-12)):
+// Sources (verified 2026-12-12):
 // - https://apu.edu.my/guide-new-apu-students (Night/Off-Day labels + hours)
 // - https://apspace.apu.edu.my/4685.4c6ecdc105e4b8d2.js (APSpace hotline modal tel: hrefs, chunk 4685.4c6ecdc105e4b8d2.js)
 // Warning: the bundle's dead Ht template numbers (999 / +60 12-345 6789) are excluded placeholders - never ship them.

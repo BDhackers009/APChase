@@ -59,9 +59,9 @@ import com.bdhackers.aputui.auth.AuthScreen
 import com.bdhackers.aputui.auth.authFailureText
 import com.bdhackers.aputui.exams.ExamsScreen
 import com.bdhackers.aputui.exams.ExamsViewModel
+import com.bdhackers.aputui.profile.EmergencyDialHelper
 import com.bdhackers.aputui.profile.QuickLookupScreen
 import com.bdhackers.aputui.profile.QuickLookupViewModel
-import com.bdhackers.aputui.profile.EmergencyDialHelper
 import com.bdhackers.aputui.profile.ProfileScreen
 import com.bdhackers.aputui.profile.ProfileUiState
 import com.bdhackers.aputui.profile.ProfileViewModel
