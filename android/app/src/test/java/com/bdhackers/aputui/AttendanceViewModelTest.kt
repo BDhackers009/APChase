@@ -81,52 +81,52 @@ class AttendanceViewModelTest {
         assertEquals("Couldn't refresh. Showing saved data.", state.error)
     }
 
-@Test
-fun failedRefreshWithCachedBelowHundredDataKeepsStripInputVisible() = runTest {
-    Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
-    val source = FakeSource(cached = belowHundredCachedSummary, fail = true)
-    val viewModel = AttendanceViewModel(
-        source,
-        successSigner,
-        signedInSession(),
-        StandardTestDispatcher(testScheduler),
-    )
+    @Test
+    fun failedRefreshWithCachedBelowHundredDataKeepsStripInputVisible() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = FakeSource(cached = belowHundredCachedSummary, fail = true)
+        val viewModel = AttendanceViewModel(
+            source,
+            successSigner,
+            signedInSession(),
+            StandardTestDispatcher(testScheduler),
+        )
 
-    advanceUntilIdle()
+        advanceUntilIdle()
 
-    val state = viewModel.state.value
-    assertTrue(state.signedIn)
-    assertEquals(belowHundredCachedSummary, state.summary)
-    assertTrue(state.stale)
-    assertTrue(state.offline)
-    val strip = lowestAttendanceStrip(state.summary)
-    assertEquals("2.0", strip?.semester)
-    assertEquals("TEST301", strip?.module)
-    assertEquals(3, strip?.attended)
-    assertEquals(75.0, strip?.exactPercent ?: -1.0, 0.0)
-}
+        val state = viewModel.state.value
+        assertTrue(state.signedIn)
+        assertEquals(belowHundredCachedSummary, state.summary)
+        assertTrue(state.stale)
+        assertTrue(state.offline)
+        val strip = lowestAttendanceStrip(state.summary)
+        assertEquals("2.0", strip?.semester)
+        assertEquals("TEST301", strip?.module)
+        assertEquals(3, strip?.attended)
+        assertEquals(75.0, strip?.exactPercent ?: -1.0, 0.0)
+    }
 
-@Test
-fun failedRefreshWithoutAnyCacheLeavesStripInputNull() = runTest {
-    Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
-    val source = FakeSource(cached = null, fail = true)
-    val viewModel = AttendanceViewModel(
-        source,
-        successSigner,
-        signedInSession(),
-        StandardTestDispatcher(testScheduler),
-    )
+    @Test
+    fun failedRefreshWithoutAnyCacheLeavesStripInputNull() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = FakeSource(cached = null, fail = true)
+        val viewModel = AttendanceViewModel(
+            source,
+            successSigner,
+            signedInSession(),
+            StandardTestDispatcher(testScheduler),
+        )
 
-    advanceUntilIdle()
+        advanceUntilIdle()
 
-    val state = viewModel.state.value
-    assertTrue(state.signedIn)
-    assertNull(state.summary)
-    assertFalse(state.stale)
-    assertTrue(state.offline)
-    assertFalse(state.loading)
-    assertNull(lowestAttendanceStrip(state.summary))
-}
+        val state = viewModel.state.value
+        assertTrue(state.signedIn)
+        assertNull(state.summary)
+        assertFalse(state.stale)
+        assertTrue(state.offline)
+        assertFalse(state.loading)
+        assertNull(lowestAttendanceStrip(state.summary))
+    }
 
     @Test
     fun zeroTotalClassesGivesNullPercentNotNaN() {

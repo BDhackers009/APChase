@@ -15,9 +15,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.bdhackers.aputui.attendance.LowestAttendanceStrip
 import com.bdhackers.aputui.banner.NO_CLASSES_TODAY
 import com.bdhackers.aputui.banner.NO_CLASSES_TODAY_DETAIL
-import com.bdhackers.aputui.attendance.LowestAttendanceStrip
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.ExamEvent
 import com.bdhackers.aputui.exams.EXAM_ARRIVE
@@ -345,130 +345,26 @@ class TodayScreenTest {
         composeRule.onAllNodesWithText("Room TEST-ROOM").onFirst().assertIsDisplayed()
     }
 
-@Test
-fun nullStripLeavesTodayAtSections01To03() {
-    composeRule.setContent {
-        ApuCompanionTheme {
-            // Default parameter: exactly the pre-slice signed-out rendering.
-            TodayScreen(state = populatedState, onRefresh = {}, clock = fixedClock(now))
+    @Test
+    fun nullStripLeavesTodayAtSections01To03() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                // Default parameter: exactly the pre-slice signed-out rendering.
+                TodayScreen(state = populatedState, onRefresh = {}, clock = fixedClock(now))
+            }
         }
+
+        composeRule.onNodeWithText("Next class").assertIsDisplayed()
+        composeRule.onNodeWithText("Today's classes").assertIsDisplayed()
+        composeRule.onNodeWithText("Next exam").assertIsDisplayed()
+        composeRule.onAllNodesWithText("04").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Lowest attendance").assertCountEquals(0)
+        composeRule.onAllNodesWithText("75.0% · 3 of 4 classes").assertCountEquals(0)
     }
 
-    composeRule.onNodeWithText("Next class").assertIsDisplayed()
-    composeRule.onNodeWithText("Today's classes").assertIsDisplayed()
-    composeRule.onNodeWithText("Next exam").assertIsDisplayed()
-    composeRule.onAllNodesWithText("04").assertCountEquals(0)
-    composeRule.onAllNodesWithText("Lowest attendance").assertCountEquals(0)
-    composeRule.onAllNodesWithText("75.0% · 3 of 4 classes").assertCountEquals(0)
-}
-
-@Test
-fun lowestAttendanceShows04WithSemesterSubjectAndCounts() {
-    composeRule.setContent {
-        ApuCompanionTheme {
-            TodayScreen(
-                state = populatedState,
-                onRefresh = {},
-                lowestAttendance = lowestStrip,
-                clock = fixedClock(now),
-            )
-        }
-    }
-
-    composeRule.onNodeWithText("Next class").assertIsDisplayed()
-    composeRule.onNodeWithText("04").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithText("Lowest attendance").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithText("Semester 2.0").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithText("Synthetic attendance subject").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithText("75.0% · 3 of 4 classes").performScrollTo().assertIsDisplayed()
-}
-
-@Test
-fun lowestAttendanceRendersAfterTheExamChecklist() {
-    composeRule.setContent {
-        ApuCompanionTheme {
-            TodayScreen(
-                state = populatedState,
-                onRefresh = {},
-                lowestAttendance = lowestStrip,
-                clock = fixedClock(now),
-            )
-        }
-    }
-
-    // populatedState has a next exam, so the checklist card is in the same tree.
-    composeRule.onNodeWithText(EXAM_DAY_TITLE).assertExists()
-    composeRule.onNodeWithText("Lowest attendance").assertExists()
-    composeRule.onNodeWithText("75.0% · 3 of 4 classes").assertExists()
-    // Off-root semantics bounds read 0.0 under Robolectric, so scroll the strip on-screen first.
-    composeRule.onNodeWithText("Lowest attendance").performScrollTo()
-    val checklistTop = composeRule.onNodeWithText(EXAM_DAY_TITLE).fetchSemanticsNode().boundsInRoot.top
-    val stripTop = composeRule.onNodeWithText("Lowest attendance").fetchSemanticsNode().boundsInRoot.top
-    assertTrue("strip must render below the checklist", stripTop > checklistTop)
-}
-
-@Test
-fun lowestAttendanceFallsBackWhenSubjectEqualsModule() {
-    composeRule.setContent {
-        ApuCompanionTheme {
-            TodayScreen(
-                state = populatedState,
-                onRefresh = {},
-                lowestAttendance = lowestStrip.copy(subject = "TEST301"),
-                clock = fixedClock(now),
-            )
-        }
-    }
-
-    composeRule.onNodeWithText("Subject name unavailable").performScrollTo().assertIsDisplayed()
-    composeRule.onAllNodesWithText("TEST301").assertCountEquals(0)
-}
-
-@Test
-fun lowestAttendanceFallsBackWhenSubjectIsBlank() {
-    composeRule.setContent {
-        ApuCompanionTheme {
-            TodayScreen(
-                state = populatedState,
-                onRefresh = {},
-                lowestAttendance = lowestStrip.copy(subject = ""),
-                clock = fixedClock(now),
-            )
-        }
-    }
-
-    composeRule.onNodeWithText("Subject name unavailable").performScrollTo().assertIsDisplayed()
-    composeRule.onAllNodesWithText("TEST301").assertCountEquals(0)
-}
-
-@Test
-fun lowestAttendanceUsesSingularClassForOneClassTotal() {
-    composeRule.setContent {
-        ApuCompanionTheme {
-            TodayScreen(
-                state = populatedState,
-                onRefresh = {},
-                lowestAttendance = lowestStrip.copy(
-                    subject = "One class subject",
-                    totalClasses = 1,
-                    absent = 1,
-                    exactPercent = 0.0,
-                ),
-                clock = fixedClock(now),
-            )
-        }
-    }
-
-    composeRule.onNodeWithText("One class subject").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithText("0.0% · 0 of 1 class").performScrollTo().assertIsDisplayed()
-}
-
-@Test
-fun lowestAttendanceStaysReadableAtTwoHundredPercentFont() {
-    composeRule.setContent {
-        CompositionLocalProvider(
-            LocalDensity provides Density(LocalDensity.current.density, 2f),
-        ) {
+    @Test
+    fun lowestAttendanceShows04WithSemesterSubjectAndCounts() {
+        composeRule.setContent {
             ApuCompanionTheme {
                 TodayScreen(
                     state = populatedState,
@@ -478,31 +374,135 @@ fun lowestAttendanceStaysReadableAtTwoHundredPercentFont() {
                 )
             }
         }
+
+        composeRule.onNodeWithText("Next class").assertIsDisplayed()
+        composeRule.onNodeWithText("04").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Lowest attendance").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Semester 2.0").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Synthetic attendance subject").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("75.0% · 3 of 4 classes").performScrollTo().assertIsDisplayed()
     }
 
-    composeRule.onNodeWithText("Lowest attendance").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithText("Semester 2.0").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithText("Synthetic attendance subject").performScrollTo().assertIsDisplayed()
-    composeRule.onNodeWithText("75.0% · 3 of 4 classes").performScrollTo().assertIsDisplayed()
-}
-
-@Test
-fun lowestAttendanceIsAbsentWhileTodayIsLoadingEmpty() {
-    composeRule.setContent {
-        ApuCompanionTheme {
-            TodayScreen(
-                state = TodayUiState(),
-                onRefresh = {},
-                lowestAttendance = lowestStrip,
-                clock = fixedClock(now),
-            )
+    @Test
+    fun lowestAttendanceRendersAfterTheExamChecklist() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState,
+                    onRefresh = {},
+                    lowestAttendance = lowestStrip,
+                    clock = fixedClock(now),
+                )
+            }
         }
+
+        // populatedState has a next exam, so the checklist card is in the same tree.
+        composeRule.onNodeWithText(EXAM_DAY_TITLE).assertExists()
+        composeRule.onNodeWithText("Lowest attendance").assertExists()
+        composeRule.onNodeWithText("75.0% · 3 of 4 classes").assertExists()
+        // Off-root semantics bounds read 0.0 under Robolectric, so scroll the strip on-screen first.
+        composeRule.onNodeWithText("Lowest attendance").performScrollTo()
+        val checklistTop = composeRule.onNodeWithText(EXAM_DAY_TITLE).fetchSemanticsNode().boundsInRoot.top
+        val stripTop = composeRule.onNodeWithText("Lowest attendance").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("strip must render below the checklist", stripTop > checklistTop)
     }
 
-    composeRule.onNodeWithText("Loading today's schedule...").assertIsDisplayed()
-    composeRule.onAllNodesWithText("04").assertCountEquals(0)
-    composeRule.onAllNodesWithText("Lowest attendance").assertCountEquals(0)
-}
+    @Test
+    fun lowestAttendanceFallsBackWhenSubjectEqualsModule() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState,
+                    onRefresh = {},
+                    lowestAttendance = lowestStrip.copy(subject = "TEST301"),
+                    clock = fixedClock(now),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Subject name unavailable").performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("TEST301").assertCountEquals(0)
+    }
+
+    @Test
+    fun lowestAttendanceFallsBackWhenSubjectIsBlank() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState,
+                    onRefresh = {},
+                    lowestAttendance = lowestStrip.copy(subject = ""),
+                    clock = fixedClock(now),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Subject name unavailable").performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("TEST301").assertCountEquals(0)
+    }
+
+    @Test
+    fun lowestAttendanceUsesSingularClassForOneClassTotal() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState,
+                    onRefresh = {},
+                    lowestAttendance = lowestStrip.copy(
+                        subject = "One class subject",
+                        totalClasses = 1,
+                        absent = 1,
+                        exactPercent = 0.0,
+                    ),
+                    clock = fixedClock(now),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("One class subject").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("0.0% · 0 of 1 class").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun lowestAttendanceStaysReadableAtTwoHundredPercentFont() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    TodayScreen(
+                        state = populatedState,
+                        onRefresh = {},
+                        lowestAttendance = lowestStrip,
+                        clock = fixedClock(now),
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Lowest attendance").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Semester 2.0").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Synthetic attendance subject").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("75.0% · 3 of 4 classes").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun lowestAttendanceIsAbsentWhileTodayIsLoadingEmpty() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = TodayUiState(),
+                    onRefresh = {},
+                    lowestAttendance = lowestStrip,
+                    clock = fixedClock(now),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Loading today's schedule...").assertIsDisplayed()
+        composeRule.onAllNodesWithText("04").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Lowest attendance").assertCountEquals(0)
+    }
 }
 
 private val nextClass = ClassEvent(
