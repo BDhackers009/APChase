@@ -55,7 +55,7 @@ jobs:
       - name: Install cargo-ndk and uniffi-bindgen
         run: |
           cargo install cargo-ndk --locked
-          cargo install uniffi --version 0.32.2 --locked
+          cargo install uniffi --version 0.32.2 --locked --features cli
 
       - name: Build Android library and Kotlin bindings
         env:
