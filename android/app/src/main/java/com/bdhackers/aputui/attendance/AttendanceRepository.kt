@@ -154,5 +154,5 @@ fun buildSummary(records: List<AttendanceRecord>): AttendanceSummary {
 private fun percent(attended: Int, total: Int): Int? =
     percentExact(attended, total)?.let { kotlin.math.round(it).toInt() }
 
-private fun percentExact(attended: Int, total: Int): Double? =
+internal fun percentExact(attended: Int, total: Int): Double? =
     if (total <= 0) null else ((attended.toDouble() / total) * 100).coerceIn(0.0, 100.0)

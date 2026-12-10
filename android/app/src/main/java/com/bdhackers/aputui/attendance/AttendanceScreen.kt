@@ -394,7 +394,7 @@ private fun OtpFields(
 }
 
 /** The server sometimes has only a module code; a code is never shown as the subject name. */
-private fun SubjectSummary.displayName(): String =
+internal fun SubjectSummary.displayName(): String =
     subject.takeIf { it.isNotBlank() && !it.equals(module, ignoreCase = true) }
         ?: "Subject name unavailable"
 
