@@ -13,6 +13,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -60,9 +64,11 @@ fun TimetableScreen(
     onSelectViewMode: (TimetableViewMode) -> Unit = {},
     onOpenRoom: (String, String) -> Unit = { _, _ -> },
     onCloseRoom: () -> Unit = {},
+    onExportCalendar: () -> Boolean = { false },
     now: OffsetDateTime = OffsetDateTime.now(ApuZone),
 ) {
     BackHandler(enabled = state.room != null, onBack = onCloseRoom)
+    var exportFailed by remember(state.week, state.selectedDay, state.viewMode) { mutableStateOf(false) }
 
     PullToRefreshBox(
         isRefreshing = state.loading,
@@ -161,6 +167,36 @@ fun TimetableScreen(
                     selected = state.viewMode == TimetableViewMode.Week,
                 )
             }
+        }
+
+        if (state.room == null && state.calendarExportable.isNotEmpty()) {
+            if (state.hasSavedData && (state.stale || state.offline)) {
+                BoardNotice(
+                    message = "This file will use saved data, which may be out of date.",
+                    tone = BoardTone.Caution,
+                )
+            }
+            if (state.calendarSkippedCount > 0) {
+                BoardNotice(
+                    message = "Some classes here have no usable date or time and will be left out of the file.",
+                    tone = BoardTone.Caution,
+                )
+            }
+            if (exportFailed) {
+                BoardNotice(
+                    message = "Could not create the calendar file. Try again.",
+                    tone = BoardTone.Alert,
+                )
+            }
+            BoardAction(
+                label = "Export calendar file",
+                onClick = {
+                    exportFailed = false
+                    exportFailed = !onExportCalendar()
+                },
+                variant = BoardActionVariant.Quiet,
+                enabled = !state.loading,
+            )
         }
 
         if (state.room != null) {

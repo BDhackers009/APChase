@@ -142,6 +142,30 @@ data class TimetableUiState(
             }
             return if (unknown != null) ordered + unknown else ordered
         }
+
+    /** Monday of the shown week, or null when [week] is blank/unparseable. */
+    val calendarWeekMonday: LocalDate?
+        get() = runCatching { LocalDate.parse(week) }.getOrNull()
+
+    /** Rows an export would offer right now: all classes in Week/Day+All, else the day-filtered rows. */
+    val calendarViewedClasses: List<TimetableClass>
+        get() = if (viewMode == TimetableViewMode.Week || selectedDay == ALL_DAYS) {
+            classes
+        } else {
+            visibleClasses
+        }
+
+    val calendarExportable: List<TimetableClass>
+        get() {
+            val monday = calendarWeekMonday ?: return emptyList()
+            return IcsCalendarBuilder.partition(calendarViewedClasses, monday).exportable
+        }
+
+    val calendarSkippedCount: Int
+        get() {
+            val monday = calendarWeekMonday ?: return calendarViewedClasses.size
+            return IcsCalendarBuilder.partition(calendarViewedClasses, monday).skippedCount
+        }
 }
 
 class TimetableViewModel(

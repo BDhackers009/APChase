@@ -14,6 +14,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -672,6 +674,175 @@ class TimetableScreenTest {
         composeRule.onAllNodesWithText(NO_CLASSES_WEEK).assertCountEquals(0)
     }
 
+    @Test
+    fun exportButtonShownEnabledAndTapFiresOnceInWeekMode() {
+        var calls = 0
+        render(
+            populatedState.copy(viewMode = TimetableViewMode.Week),
+            onExportCalendar = { calls += 1; true },
+        )
+
+        composeRule.onNodeWithText("Export calendar file")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .performClick()
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun exportButtonInDayModeCoversOnlyTheViewedDay() {
+        val state = populatedState.copy(selectedDay = "WED")
+        var calls = 0
+        var captured: List<TimetableClass>? = null
+        render(
+            state,
+            onExportCalendar = { calls += 1; captured = state.calendarExportable; true },
+        )
+
+        // The range is a state derivation (Decision 8): assert it directly.
+        assertEquals(listOf(wednesdayClass), state.calendarViewedClasses)
+        assertEquals(listOf(wednesdayClass), state.calendarExportable)
+        assertEquals(0, state.calendarSkippedCount)
+
+        composeRule.onNodeWithText("Export calendar file").assertIsDisplayed().performClick()
+        assertEquals(1, calls)
+        assertEquals(listOf(wednesdayClass), captured)
+    }
+
+    @Test
+    fun exportButtonAbsentWhenViewedRangeIsEmpty() {
+        render(populatedState.copy(classes = emptyList(), fromCache = false, refreshedAt = null))
+
+        composeRule.onAllNodesWithText("Export calendar file").assertCountEquals(0)
+    }
+
+    @Test
+    fun exportButtonDisabledButShownWhileLoading() {
+        render(populatedState.copy(loading = true))
+
+        composeRule.onNodeWithText("Export calendar file")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+    }
+
+    @Test
+    fun exportButtonAbsentInRoomMode() {
+        render(roomModeState)
+
+        composeRule.onAllNodesWithText("Export calendar file").assertCountEquals(0)
+        composeRule.onNodeWithText("Show all classes").assertIsDisplayed()
+    }
+
+    @Test
+    fun staleExportShowsSavedDataWarningAboveEnabledButton() {
+        render(populatedState.copy(stale = true, hasSavedData = true))
+
+        composeRule.onNodeWithText("This file will use saved data, which may be out of date.")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Export calendar file").assertIsEnabled()
+    }
+
+    @Test
+    fun offlineExportShowsSavedDataWarningAboveEnabledButton() {
+        render(populatedState.copy(offline = true, hasSavedData = true))
+
+        composeRule.onNodeWithText("This file will use saved data, which may be out of date.")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Export calendar file").assertIsEnabled()
+    }
+
+    @Test
+    fun skippedRowsWarningShownWhenSomeViewedRowsAreUnparseable() {
+        val bad = wednesdayClass.copy(date = "not-a-date", weekday = "XXX", time = "TBA")
+        render(populatedState.copy(classes = listOf(mondayClass, bad)))
+
+        composeRule.onNodeWithText(
+            "Some classes here have no usable date or time and will be left out of the file.",
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText("Export calendar file").assertIsDisplayed()
+    }
+
+    @Test
+    fun exportButtonAndNoticesAbsentWhenEveryViewedRowIsUnparseable() {
+        val bad = mondayClass.copy(date = "not-a-date", weekday = "XXX", time = "TBA")
+        render(populatedState.copy(classes = listOf(bad)))
+
+        composeRule.onAllNodesWithText("Export calendar file").assertCountEquals(0)
+        composeRule.onAllNodesWithText(
+            "Some classes here have no usable date or time and will be left out of the file.",
+        ).assertCountEquals(0)
+    }
+
+    @Test
+    fun exportButtonKeeps48DpAtDoubleFontScale() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    TimetableScreen(
+                        state = populatedState,
+                        onRefresh = {},
+                        onPreviousWeek = {},
+                        onNextWeek = {},
+                        onSelectDay = {},
+                        onExportCalendar = { true },
+                        now = now,
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Export calendar file")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun exportFailureNoticeShowsWhenCallbackReturnsFalseAndClearsOnNextTap() {
+        var succeed = false
+        var calls = 0
+        render(populatedState, onExportCalendar = { calls += 1; succeed })
+
+        composeRule.onNodeWithText("Export calendar file").performClick()
+        composeRule.onNodeWithText("Could not create the calendar file. Try again.")
+            .assertIsDisplayed()
+
+        succeed = true
+        composeRule.onNodeWithText("Export calendar file").performClick()
+        composeRule.onAllNodesWithText("Could not create the calendar file. Try again.")
+            .assertCountEquals(0)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun exportFailureNoticeClearsWhenDayChanges() {
+        var state by mutableStateOf(populatedState)
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TimetableScreen(
+                    state = state,
+                    onRefresh = {},
+                    onPreviousWeek = {},
+                    onNextWeek = {},
+                    onSelectDay = {},
+                    onExportCalendar = { false },
+                    now = now,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Export calendar file").performClick()
+        composeRule.onNodeWithText("Could not create the calendar file. Try again.")
+            .assertIsDisplayed()
+
+        composeRule.runOnUiThread { state = populatedState.copy(selectedDay = "WED") }
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithText("Could not create the calendar file. Try again.")
+            .assertCountEquals(0)
+    }
+
     private fun render(
         state: TimetableUiState,
         onRefresh: () -> Unit = {},
@@ -681,6 +852,7 @@ class TimetableScreenTest {
         onSelectViewMode: (TimetableViewMode) -> Unit = {},
         onOpenRoom: (String, String) -> Unit = { _, _ -> },
         onCloseRoom: () -> Unit = {},
+        onExportCalendar: () -> Boolean = { false },
         now: OffsetDateTime = this.now,
     ) {
         composeRule.setContent {
@@ -694,6 +866,7 @@ class TimetableScreenTest {
                     onSelectViewMode = onSelectViewMode,
                     onOpenRoom = onOpenRoom,
                     onCloseRoom = onCloseRoom,
+                    onExportCalendar = onExportCalendar,
                     now = now,
                 )
             }
