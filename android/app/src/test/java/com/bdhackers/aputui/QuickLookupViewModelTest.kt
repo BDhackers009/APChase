@@ -272,7 +272,7 @@ class QuickLookupViewModelTest {
     @Test
     fun savedIntakesAreLoadedAndCanBeRemoved() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
-        val store = FakeSavedLookupStore(listOf(SavedIntake("UCFF2511CT", null), SavedIntake("TP050223", null)))
+        val store = FakeSavedLookupStore(listOf(SavedIntake("UCFF2511CT", null), SavedIntake("TP123456", null)))
         val viewModel = QuickLookupViewModel(
             repository = StudentLookupFakeRepository(),
             clock = fixedClock,
@@ -280,9 +280,9 @@ class QuickLookupViewModelTest {
             workDispatcher = StandardTestDispatcher(testScheduler),
         )
 
-        assertEquals(listOf(SavedIntake("TP050223", null), SavedIntake("UCFF2511CT", null)), viewModel.state.value.savedIntakes)
+        assertEquals(listOf(SavedIntake("TP123456", null), SavedIntake("UCFF2511CT", null)), viewModel.state.value.savedIntakes)
 
-        viewModel.removeIntake("TP050223")
+        viewModel.removeIntake("TP123456")
 
         assertEquals(listOf(SavedIntake("UCFF2511CT", null)), viewModel.state.value.savedIntakes)
         assertEquals(listOf(SavedIntake("UCFF2511CT", null)), store.load())
