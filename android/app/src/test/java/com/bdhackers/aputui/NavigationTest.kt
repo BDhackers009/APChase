@@ -48,6 +48,7 @@ import com.bdhackers.aputui.profile.SavedIntake
 import com.bdhackers.aputui.profile.SavedLookupStore
 import com.bdhackers.aputui.rooms.RoomsViewModel
 import com.bdhackers.aputui.schedule.TimetableViewModel
+import com.bdhackers.aputui.schedule.ShuttleStopStore
 import com.bdhackers.aputui.today.TodayViewModel
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
 import java.time.Clock
@@ -141,6 +142,11 @@ class NavigationTest {
                         store = store,
                         workDispatcher = dispatcher,
                     ),
+shuttleStopStore = object : ShuttleStopStore {
+                        override fun load(): String? = null
+                        override fun save(stop: String) = Unit
+                        override fun clear() = Unit
+                    },
                 )
             }
         }

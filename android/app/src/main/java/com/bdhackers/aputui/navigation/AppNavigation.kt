@@ -71,6 +71,7 @@ import com.bdhackers.aputui.schedule.IcsCalendarBuilder
 import com.bdhackers.aputui.schedule.IcsShareHelper
 import com.bdhackers.aputui.schedule.TimetableScreen
 import com.bdhackers.aputui.schedule.TimetableViewMode
+import com.bdhackers.aputui.schedule.ShuttleStopStore
 import com.bdhackers.aputui.schedule.TimetableViewModel
 import com.bdhackers.aputui.today.TodayScreen
 import com.bdhackers.aputui.today.TodayViewModel
@@ -124,6 +125,7 @@ fun AppNavigation(
     attendanceViewModel: AttendanceViewModel,
     authApi: AuthApi,
     studentLookupViewModel: QuickLookupViewModel,
+    shuttleStopStore: ShuttleStopStore,
 ) {
     val state by profileViewModel.state.collectAsStateWithLifecycle()
     val navController = rememberNavController()
@@ -272,6 +274,7 @@ fun AppNavigation(
                                     // Clears the lookup preview, the APU session, the WebView
                                     // jar and every cached tab before returning to onboarding.
                                     studentLookupViewModel.clear()
+                                    shuttleStopStore.clear()
                                     attendanceViewModel.signOut()
                                     todayViewModel.reset()
                                     timetableViewModel.reset()

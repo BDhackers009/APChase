@@ -12,6 +12,7 @@ import com.bdhackers.aputui.profile.QuickLookupViewModel
 import com.bdhackers.aputui.profile.SharedPreferencesSavedLookupStore
 import com.bdhackers.aputui.profile.ProfileViewModel
 import com.bdhackers.aputui.rooms.RoomsViewModel
+import com.bdhackers.aputui.schedule.SharedPreferencesShuttleStopStore
 import com.bdhackers.aputui.schedule.TimetableViewModel
 import com.bdhackers.aputui.today.TodayViewModel
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
@@ -21,13 +22,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val repository = (application as ApuApplication).repository
+        val app = application as ApuApplication
+        val shuttleStopStore = SharedPreferencesShuttleStopStore(applicationContext)
         val profileViewModel = ViewModelProvider(
             this,
             ProfileViewModel.factory(repository),
         )[ProfileViewModel::class.java]
         val todayViewModel = ViewModelProvider(
             this,
-            TodayViewModel.factory(repository),
+            TodayViewModel.factory(repository, app.shuttleRepository, shuttleStopStore),
         )[TodayViewModel::class.java]
         val timetableViewModel = ViewModelProvider(
             this,
@@ -41,7 +44,6 @@ class MainActivity : ComponentActivity() {
             this,
             RoomsViewModel.factory(repository),
         )[RoomsViewModel::class.java]
-        val app = application as ApuApplication
         val attendanceViewModel = ViewModelProvider(
             this,
             AttendanceViewModel.factory(app.attendanceRepository, app.signRepository, app.authSession),
@@ -61,6 +63,7 @@ class MainActivity : ComponentActivity() {
                     attendanceViewModel,
                     app.authApi,
                     studentLookupViewModel,
+                    shuttleStopStore,
                 )
             }
         }

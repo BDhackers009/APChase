@@ -11,6 +11,7 @@ import com.bdhackers.aputui.auth.HttpTransport
 import com.bdhackers.aputui.auth.UrlConnectionTransport
 import com.bdhackers.aputui.data.ApuRepository
 import com.bdhackers.aputui.data.RustApuRepository
+import com.bdhackers.aputui.schedule.ShuttleRepository
 
 class ApuApplication : Application() {
     private var repositoryInstance: ApuRepository? = null
@@ -29,6 +30,7 @@ class ApuApplication : Application() {
     val authApi: AuthApi by lazy { AuthApi(httpTransport, authSession) }
     val attendanceRepository: AttendanceRepository by lazy { AttendanceRepository(authSession, httpTransport) }
     val signRepository: SignRepository by lazy { SignRepository(authSession, httpTransport) }
+    val shuttleRepository: ShuttleRepository by lazy { ShuttleRepository(httpTransport) }
 
     override fun onTerminate() {
         synchronized(this) {

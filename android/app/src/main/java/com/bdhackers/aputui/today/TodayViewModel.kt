@@ -14,6 +14,15 @@ import com.bdhackers.aputui.engine.ExamEvent
 import com.bdhackers.aputui.engine.ExamSnapshot
 import com.bdhackers.aputui.engine.Freshness
 import com.bdhackers.aputui.engine.TimetableSnapshot
+import com.bdhackers.aputui.schedule.ShuttleOutcome
+import com.bdhackers.aputui.schedule.ShuttleScheduleSet
+import com.bdhackers.aputui.schedule.ShuttleSource
+import com.bdhackers.aputui.schedule.ShuttleStopStore
+import com.bdhackers.aputui.schedule.classEndTimesToday
+import com.bdhackers.aputui.schedule.selectNextShuttle
+import com.bdhackers.aputui.schedule.shuttleDayType
+import com.bdhackers.aputui.schedule.shuttlePickerStops
+import java.time.LocalTime
 import java.time.Clock
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -55,14 +64,25 @@ data class TodayUiState(
         get() = timetableFreshness.fromCache || nextClassFreshness.fromCache || examFreshness.fromCache
 }
 
+data class ShuttleHomeUiState(
+    val outcome: ShuttleOutcome = ShuttleOutcome.Hidden,
+    val pickerStops: List<String> = emptyList(),
+    val savedStop: String? = null,
+)
+
 class TodayViewModel(
     private val repository: ApuRepository,
     private val clock: Clock = Clock.systemUTC(),
     private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val shuttleSource: ShuttleSource? = null,
+    private val shuttleStopStore: ShuttleStopStore? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(TodayUiState())
     val state: StateFlow<TodayUiState> = _state.asStateFlow()
+    private val _shuttleState = MutableStateFlow(ShuttleHomeUiState())
+    val shuttleState: StateFlow<ShuttleHomeUiState> = _shuttleState.asStateFlow()
     private var loadJob: Job? = null
+    private var lastShuttleEnds: List<LocalTime> = emptyList()
 
     init {
         load()
@@ -75,15 +95,65 @@ class TodayViewModel(
 
     fun hardRefresh() = refresh()
 
+    /** Saves the chosen stop and recomputes from the cached set; never refetches. */
+    fun selectShuttleStop(stop: String) {
+        shuttleStopStore?.save(stop)
+        val set = shuttleSource?.cachedSchedule() ?: return
+        _shuttleState.value = computeShuttleState(set)
+    }
+
+    private suspend fun refreshShuttle() {
+        val source = shuttleSource
+        if (source == null || shuttleHiddenByTimetable()) {
+            _shuttleState.value = ShuttleHomeUiState()
+            return
+        }
+        val set = try {
+            source.refreshSchedule()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            null
+        }
+        _shuttleState.value = computeShuttleState(set)
+    }
+
+    private fun shuttleHiddenByTimetable(): Boolean {
+        val state = _state.value
+        return state.loading || state.timetableFreshness.stale || state.offline ||
+            state.error != null || !state.hasTimetableData
+    }
+
+    private fun computeShuttleState(set: ShuttleScheduleSet?): ShuttleHomeUiState {
+        if (set == null || shuttleHiddenByTimetable()) return ShuttleHomeUiState()
+        val now = clock.instant().atZone(APU_ZONE)
+        val savedStop = shuttleStopStore?.load()
+        return ShuttleHomeUiState(
+            outcome = selectNextShuttle(
+                ends = lastShuttleEnds,
+                now = now.toLocalTime(),
+                today = now.toLocalDate(),
+                dayType = shuttleDayType(now.dayOfWeek),
+                savedStop = savedStop,
+                set = set,
+            ),
+            pickerStops = shuttlePickerStops(set),
+            savedStop = savedStop,
+        )
+    }
+
     /** Drops the previous student's day; a new profile reloads it. */
-    fun reset() {
+fun reset() {
         loadJob?.cancel()
         _state.value = TodayUiState(loading = false)
+        _shuttleState.value = ShuttleHomeUiState()
+        lastShuttleEnds = emptyList()
     }
 
     private fun load() {
         loadJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null) }
+            _shuttleState.value = ShuttleHomeUiState()
             val request = try {
                 withContext(workDispatcher) { loadCachedRequest() }
             } catch (cancellation: CancellationException) {
@@ -107,6 +177,7 @@ class TodayViewModel(
 
             _state.value = request.cachedState()
             _state.value = withContext(workDispatcher) { request.refreshedState() }
+            refreshShuttle()
         }
     }
 
@@ -208,6 +279,7 @@ class TodayViewModel(
             else -> "Couldn't refresh today's schedule. Check your connection and try again."
         }
 
+        lastShuttleEnds = classEndTimesToday(timetable?.classes.orEmpty(), todayWeekday)
         return TodayUiState(
             nextClass = nextClass,
             todayClasses = daily.todayClasses.toList(),
@@ -240,6 +312,7 @@ class TodayViewModel(
                 nextTimetable.freshness(nextDaily.timetableAgeSeconds, failed = false)
             else -> timetableFreshness
         }
+        lastShuttleEnds = classEndTimesToday(timetable?.classes.orEmpty(), todayWeekday)
         return TodayUiState(
             nextClass = cachedNextClass,
             todayClasses = daily.todayClasses.toList(),
@@ -261,8 +334,18 @@ class TodayViewModel(
         private val TIMESTAMP_FORMAT = DateTimeFormatter.ISO_OFFSET_DATE_TIME
         private const val STALE_AFTER_SECONDS = 24 * 60 * 60L
 
-        fun factory(repository: ApuRepository): ViewModelProvider.Factory = viewModelFactory {
-            initializer { TodayViewModel(repository) }
+fun factory(
+            repository: ApuRepository,
+            shuttleSource: ShuttleSource? = null,
+            shuttleStopStore: ShuttleStopStore? = null,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                TodayViewModel(
+                    repository,
+                    shuttleSource = shuttleSource,
+                    shuttleStopStore = shuttleStopStore,
+                )
+            }
         }
 
         private fun mondayOf(date: LocalDate): LocalDate =

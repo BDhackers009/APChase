@@ -16,9 +16,16 @@ import com.bdhackers.aputui.engine.RoomAvailability
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.engine.TimetableSnapshot
 import com.bdhackers.aputui.today.TodayViewModel
+import com.bdhackers.aputui.schedule.ShuttleOutcome
+import com.bdhackers.aputui.schedule.ShuttleScheduleSet
+import com.bdhackers.aputui.schedule.ShuttleSource
+import com.bdhackers.aputui.schedule.ShuttleStopStore
+import com.bdhackers.aputui.schedule.ShuttleTrip
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
+import java.time.LocalDate
+import java.time.LocalTime
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
@@ -374,6 +381,238 @@ class TodayViewModelTest {
         assertFalse(state.loading)
         assertNull(state.error)
     }
+
+    @Test
+    fun shuttleShowsNextAfterLastClassWithFreshTimetableAndSavedStop() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = FakeShuttleSource(shuttleSet())
+        val store = FakeShuttleStopStore("LRT - Bukit Jalil")
+        val viewModel = TodayViewModel(
+            FakeTodayRepository(),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+            shuttleSource = source,
+            shuttleStopStore = store,
+        )
+
+        advanceUntilIdle()
+
+        assertEquals(1, source.fetchCalls)
+        assertEquals(
+            ShuttleOutcome.Next(
+                time = LocalTime.of(14, 30),
+                destination = "LRT - Bukit Jalil",
+                lastClassEnd = LocalTime.of(12, 0),
+                applicableFrom = LocalDate.of(2026, 11, 1),
+            ),
+            viewModel.shuttleState.value.outcome,
+        )
+        assertEquals(
+            listOf("LRT - Bukit Jalil", "Test Residence"),
+            viewModel.shuttleState.value.pickerStops,
+        )
+        assertEquals("LRT - Bukit Jalil", viewModel.shuttleState.value.savedStop)
+    }
+
+    @Test
+    fun shuttleStaysHiddenWhileLoadingAndFetchesNothing() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val source = FakeShuttleSource(shuttleSet())
+        val viewModel = TodayViewModel(
+            FakeTodayRepository(refreshGate = CompletableDeferred()),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+            shuttleSource = source,
+            shuttleStopStore = FakeShuttleStopStore("LRT - Bukit Jalil"),
+        )
+
+        runCurrent()
+
+        assertTrue(viewModel.state.value.loading)
+        assertEquals(ShuttleOutcome.Hidden, viewModel.shuttleState.value.outcome)
+        assertEquals(0, source.fetchCalls)
+    }
+
+    @Test
+    fun shuttleHiddenWhenTimetableStaleOfflineOrNoData() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+
+        val staleSource = FakeShuttleSource(shuttleSet())
+        val staleVm = TodayViewModel(
+            FakeTodayRepository(cachedCurrent = cachedTimetable.copy(stale = true)),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+            shuttleSource = staleSource,
+            shuttleStopStore = FakeShuttleStopStore("LRT - Bukit Jalil"),
+        )
+        advanceUntilIdle()
+        assertEquals(ShuttleOutcome.Hidden, staleVm.shuttleState.value.outcome)
+        assertEquals(0, staleSource.fetchCalls)
+
+        val offlineSource = FakeShuttleSource(shuttleSet())
+        val offlineVm = TodayViewModel(
+            FakeTodayRepository(failRefreshes = true, selectedNextClass = null),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+            shuttleSource = offlineSource,
+            shuttleStopStore = FakeShuttleStopStore("LRT - Bukit Jalil"),
+        )
+        advanceUntilIdle()
+        assertTrue(offlineVm.state.value.offline)
+        assertEquals(ShuttleOutcome.Hidden, offlineVm.shuttleState.value.outcome)
+        assertEquals(0, offlineSource.fetchCalls)
+
+        val noDataSource = FakeShuttleSource(shuttleSet())
+        val noDataVm = TodayViewModel(
+            FakeTodayRepository(
+                failRefreshes = true,
+                cachedCurrent = null,
+                cachedNext = null,
+                cachedExamSnapshot = null,
+                currentDaily = unavailableDaily,
+                adjacentDaily = unavailableDaily,
+                selectedNextClass = null,
+            ),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+            shuttleSource = noDataSource,
+            shuttleStopStore = FakeShuttleStopStore("LRT - Bukit Jalil"),
+        )
+        advanceUntilIdle()
+        assertFalse(noDataVm.state.value.hasTimetableData)
+        assertEquals(ShuttleOutcome.Hidden, noDataVm.shuttleState.value.outcome)
+        assertEquals(0, noDataSource.fetchCalls)
+    }
+
+    @Test
+    fun shuttleStaysVisibleWhenOnlyExamFreshnessIsStale() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TodayViewModel(
+            FakeTodayRepository(cachedExamSnapshot = cachedExams.copy(stale = true)),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+            shuttleSource = FakeShuttleSource(shuttleSet()),
+            shuttleStopStore = FakeShuttleStopStore("LRT - Bukit Jalil"),
+        )
+
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.stale)
+        assertFalse(viewModel.state.value.timetableFreshness.stale)
+        assertTrue(viewModel.shuttleState.value.outcome is ShuttleOutcome.Next)
+    }
+
+    @Test
+    fun shuttleFetchFailureHidesCardWithoutTouchingTodayState() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TodayViewModel(
+            FakeTodayRepository(),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+            shuttleSource = FakeShuttleSource(null),
+            shuttleStopStore = FakeShuttleStopStore("LRT - Bukit Jalil"),
+        )
+
+        advanceUntilIdle()
+
+        assertEquals(ShuttleOutcome.Hidden, viewModel.shuttleState.value.outcome)
+        // The corruption-path lock: timetable state is exactly the success path.
+        assertEquals(listOf(todayClass), viewModel.state.value.todayClasses)
+        assertNull(viewModel.state.value.error)
+        assertFalse(viewModel.state.value.offline)
+    }
+
+    @Test
+    fun shuttleExpiredSetIsHidden() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TodayViewModel(
+            FakeTodayRepository(),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+            shuttleSource = FakeShuttleSource(shuttleSet(applicableTo = LocalDate.of(2026, 11, 24))),
+            shuttleStopStore = FakeShuttleStopStore("LRT - Bukit Jalil"),
+        )
+
+        advanceUntilIdle()
+
+        assertEquals(ShuttleOutcome.Hidden, viewModel.shuttleState.value.outcome)
+    }
+
+    @Test
+    fun shuttleWithoutSavedStopShowsDerivationWithPickerStops() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TodayViewModel(
+            FakeTodayRepository(),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+            shuttleSource = FakeShuttleSource(shuttleSet()),
+            shuttleStopStore = FakeShuttleStopStore(),
+        )
+
+        advanceUntilIdle()
+
+        assertEquals(
+            ShuttleOutcome.NoStopChosen(LocalDate.of(2026, 11, 1)),
+            viewModel.shuttleState.value.outcome,
+        )
+        assertEquals(
+            listOf("LRT - Bukit Jalil", "Test Residence"),
+            viewModel.shuttleState.value.pickerStops,
+        )
+        assertNull(viewModel.shuttleState.value.savedStop)
+    }
+
+    @Test
+    fun selectingStopSavesAndRecomputesWithoutAnyRefetch() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = FakeTodayRepository()
+        val source = FakeShuttleSource(shuttleSet())
+        val store = FakeShuttleStopStore()
+        val viewModel = TodayViewModel(
+            repository,
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+            shuttleSource = source,
+            shuttleStopStore = store,
+        )
+        advanceUntilIdle()
+        val timetableCalls = repository.refreshCalls
+        val shuttleCalls = source.fetchCalls
+
+        viewModel.selectShuttleStop("Test Residence")
+
+        assertEquals("Test Residence", store.stop)
+        assertEquals(
+            ShuttleOutcome.Next(
+                time = LocalTime.of(12, 30),
+                destination = "Test Residence",
+                lastClassEnd = LocalTime.of(12, 0),
+                applicableFrom = LocalDate.of(2026, 11, 1),
+            ),
+            viewModel.shuttleState.value.outcome,
+        )
+        assertEquals(timetableCalls, repository.refreshCalls)
+        assertEquals(shuttleCalls, source.fetchCalls)
+    }
+
+    @Test
+    fun resetHidesShuttleState() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TodayViewModel(
+            FakeTodayRepository(),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+            shuttleSource = FakeShuttleSource(shuttleSet()),
+            shuttleStopStore = FakeShuttleStopStore("LRT - Bukit Jalil"),
+        )
+        advanceUntilIdle()
+        assertTrue(viewModel.shuttleState.value.outcome is ShuttleOutcome.Next)
+
+        viewModel.reset()
+
+        assertEquals(ShuttleOutcome.Hidden, viewModel.shuttleState.value.outcome)
+        assertEquals(emptyList<String>(), viewModel.shuttleState.value.pickerStops)
+    }
 }
 
 private val config = EngineConfig(
@@ -557,7 +796,10 @@ private class FakeTodayRepository(
     override suspend fun refreshExams(intake: String): ExamSnapshot {
         record("refreshExams")
         if (failRefreshes) throw SyntheticEngineException(refreshErrorCode)
-        return cachedExams.copy(refreshedAt = "2026-11-25T10:00:00+08:00", fromCache = false)
+        return (cachedExamSnapshot ?: cachedExams).copy(
+            refreshedAt = "2026-11-25T10:00:00+08:00",
+            fromCache = false,
+        )
     }
 
     override suspend fun campusSchedule(forceRefresh: Boolean): CampusSnapshot = error("not used")
@@ -598,3 +840,40 @@ private class FakeTodayRepository(
         callContexts += name to currentCoroutineContext()[ContinuationInterceptor]
     }
 }
+
+private fun shuttleSet(applicableTo: LocalDate? = null): ShuttleScheduleSet = ShuttleScheduleSet(
+    applicableFrom = LocalDate.of(2026, 11, 1),
+    applicableTo = applicableTo,
+    trips = listOf(
+        ShuttleTrip("mon-fri", LocalTime.of(10, 35), "APU", "LRT - Bukit Jalil"),
+        ShuttleTrip("mon-fri", LocalTime.of(14, 30), "APU", "LRT - Bukit Jalil"),
+        ShuttleTrip("mon-fri", LocalTime.of(12, 30), "APU", "Test Residence"),
+    ),
+)
+
+private class FakeShuttleSource(var schedule: ShuttleScheduleSet?) : ShuttleSource {
+    private var cached: ShuttleScheduleSet? = null
+    var fetchCalls = 0
+        private set
+
+    override fun cachedSchedule(): ShuttleScheduleSet? = cached
+
+    override suspend fun refreshSchedule(): ShuttleScheduleSet? {
+        fetchCalls += 1
+        schedule?.let { cached = it }
+        return schedule
+    }
+}
+
+private class FakeShuttleStopStore(var stop: String? = null) : ShuttleStopStore {
+    override fun load(): String? = stop
+
+    override fun save(stop: String) {
+        if (stop.isNotBlank()) this.stop = stop.trim()
+    }
+
+    override fun clear() {
+        stop = null
+    }
+}
+
