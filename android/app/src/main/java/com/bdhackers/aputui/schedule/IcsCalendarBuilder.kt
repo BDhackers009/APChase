@@ -31,7 +31,7 @@ object IcsCalendarBuilder {
     private val FILE_DATE_FORMAT = DateTimeFormatter.ofPattern("d-MMM-yyyy", Locale.ENGLISH)
     private const val MAX_OCTETS = 75
 
-    private val WEEKDAY_OFFSETS = mapOf(
+    internal val WEEKDAY_OFFSETS = mapOf(
         "MON" to 0, "TUE" to 1, "WED" to 2, "THU" to 3, "FRI" to 4, "SAT" to 5, "SUN" to 6,
     )
 

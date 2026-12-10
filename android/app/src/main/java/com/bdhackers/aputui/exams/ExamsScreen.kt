@@ -90,7 +90,7 @@ fun ExamsScreen(
         }
 
         val allGroupsEmpty = state.upcoming.isEmpty() && state.past.isEmpty() && state.unknownDate.isEmpty()
-        val collapseAllEmpty = allGroupsEmpty && state.filter == ExamGroupFilter.All
+        val collapseAllEmpty = allGroupsEmpty && state.filter == ExamGroupFilter.All && !state.loading
 
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
             if (collapseAllEmpty) {

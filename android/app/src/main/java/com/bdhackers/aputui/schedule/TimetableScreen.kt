@@ -425,16 +425,7 @@ private fun weekSectionTrailing(
 ): String? {
     if (groupDay.equals(todayWeekday, ignoreCase = true) && isCurrentWeek) return "Today"
     val monday = weekMonday ?: return null
-    val offset = when (groupDay.trim().uppercase(Locale.ENGLISH)) {
-        "MON" -> 0
-        "TUE" -> 1
-        "WED" -> 2
-        "THU" -> 3
-        "FRI" -> 4
-        "SAT" -> 5
-        "SUN" -> 6
-        else -> return null
-    }
+    val offset = IcsCalendarBuilder.WEEKDAY_OFFSETS[groupDay.trim().uppercase(Locale.ENGLISH)] ?: return null
     return monday.plusDays(offset.toLong()).format(WeekShortFormat)
 }
 
