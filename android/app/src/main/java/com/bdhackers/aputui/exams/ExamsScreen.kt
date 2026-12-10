@@ -90,6 +90,10 @@ fun ExamsScreen(
         }
 
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            if (state.upcoming.isNotEmpty()) {
+                item(key = "exam-checklist") { ExamChecklistCard() }
+            }
+
             if (state.shows(ExamGroupFilter.Upcoming)) {
                 item(key = "section-upcoming") {
                     BoardSection(

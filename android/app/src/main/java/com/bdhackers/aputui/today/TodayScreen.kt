@@ -31,6 +31,7 @@ import com.bdhackers.aputui.banner.NO_CLASSES_TODAY_DETAIL
 import com.bdhackers.aputui.banner.todayBreakBanner
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.ExamEvent
+import com.bdhackers.aputui.exams.ExamChecklistCard
 import com.bdhackers.aputui.ui.theme.BoardBody
 import com.bdhackers.aputui.ui.theme.BoardDisplay
 import com.bdhackers.aputui.ui.theme.BoardEmpty
@@ -173,6 +174,9 @@ fun TodayScreen(
                     unknownExamCount = state.unknownExamCount,
                     freshness = state.examFreshness,
                 )
+                if (state.nextExam != null) {
+                    ExamChecklistCard()
+                }
             }
         }
     }

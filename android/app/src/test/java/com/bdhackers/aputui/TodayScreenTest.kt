@@ -12,12 +12,17 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.banner.NO_CLASSES_TODAY
 import com.bdhackers.aputui.banner.NO_CLASSES_TODAY_DETAIL
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.ExamEvent
+import com.bdhackers.aputui.exams.EXAM_ARRIVE
+import com.bdhackers.aputui.exams.EXAM_ARRIVE_DETAIL
+import com.bdhackers.aputui.exams.EXAM_BRING_ITEMS
+import com.bdhackers.aputui.exams.EXAM_DAY_TITLE
 import com.bdhackers.aputui.today.TodayFreshness
 import com.bdhackers.aputui.today.TodayScreen
 import com.bdhackers.aputui.today.TodayUiState
@@ -275,6 +280,51 @@ class TodayScreenTest {
         }
 
         composeRule.onAllNodesWithText(NO_CLASSES_TODAY).assertCountEquals(0)
+    }
+
+
+    @Test
+    fun anUpcomingExamShowsTheDayChecklistUnderTheExamBlock() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = populatedState, onRefresh = {}, clock = fixedClock(now))
+            }
+        }
+
+        composeRule.onNodeWithText(EXAM_DAY_TITLE).assertIsDisplayed()
+        composeRule.onNodeWithText("Venue TEST-VENUE").assertIsDisplayed()
+        composeRule.onNodeWithText(EXAM_ARRIVE).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(EXAM_ARRIVE_DETAIL).performScrollTo().assertIsDisplayed()
+        EXAM_BRING_ITEMS.forEach { composeRule.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
+    }
+
+    @Test
+    fun noUpcomingExamHidesTheDayChecklist() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = emptyState, onRefresh = {}, clock = fixedClock(now))
+            }
+        }
+
+        composeRule.onAllNodesWithText(EXAM_DAY_TITLE).assertCountEquals(0)
+        composeRule.onNodeWithText("No upcoming exam dates.").assertIsDisplayed()
+    }
+
+    @Test
+    fun theDayChecklistStaysReadableAtTwoHundredPercentFont() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    TodayScreen(state = populatedState, onRefresh = {}, clock = fixedClock(now))
+                }
+            }
+        }
+
+        listOf(EXAM_ARRIVE, EXAM_ARRIVE_DETAIL).plus(EXAM_BRING_ITEMS).forEach {
+            composeRule.onNodeWithText(it).performScrollTo().assertIsDisplayed()
+        }
     }
 
     @Test

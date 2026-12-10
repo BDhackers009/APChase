@@ -17,9 +17,14 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.engine.Exam
+import com.bdhackers.aputui.exams.EXAM_ARRIVE
+import com.bdhackers.aputui.exams.EXAM_ARRIVE_DETAIL
+import com.bdhackers.aputui.exams.EXAM_BRING_ITEMS
+import com.bdhackers.aputui.exams.EXAM_DAY_TITLE
 import com.bdhackers.aputui.exams.ExamGroupFilter
 import com.bdhackers.aputui.exams.ExamsScreen
 import com.bdhackers.aputui.exams.ExamsUiState
@@ -111,7 +116,7 @@ class ExamsScreenTest {
 
         composeRule.onNodeWithText("Unknown dates").assertIsDisplayed()
         composeRule.onNodeWithText("1 exam has an unknown date.").assertIsDisplayed()
-        composeRule.onNodeWithText("Synthetic unknown subject").assertIsDisplayed()
+        composeRule.onNodeWithText("Synthetic unknown subject").performScrollTo().assertIsDisplayed()
 
         screenState.value = populatedState.copy(unknownDateCount = 2)
         composeRule.waitForIdle()
@@ -174,6 +179,78 @@ class ExamsScreenTest {
         }
 
         composeRule.onNodeWithContentDescription("Refreshing exams").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun upcomingExamsShowTheDayChecklistAboveTheSections() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ExamsScreen(state = populatedState, onRefresh = {}, onFilterSelected = {}, now = now)
+            }
+        }
+
+        composeRule.onNodeWithText(EXAM_DAY_TITLE).assertIsDisplayed()
+        composeRule.onNodeWithText(EXAM_ARRIVE).assertIsDisplayed()
+        composeRule.onNodeWithText(EXAM_ARRIVE_DETAIL).assertIsDisplayed()
+        EXAM_BRING_ITEMS.forEach { composeRule.onNodeWithText(it).assertIsDisplayed() }
+        composeRule.onAllNodesWithText("Upcoming").assertCountEquals(2)
+    }
+
+    @Test
+    fun unknownDatesAloneDoNotShowTheDayChecklist() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ExamsScreen(
+                    state = populatedState.copy(upcoming = emptyList()),
+                    onRefresh = {},
+                    onFilterSelected = {},
+                    now = now,
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText(EXAM_DAY_TITLE).assertCountEquals(0)
+        composeRule.onNodeWithText("No upcoming exams.").assertIsDisplayed()
+    }
+
+    @Test
+    fun theDayChecklistIgnoresTheGroupFilter() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ExamsScreen(
+                    state = populatedState.copy(filter = ExamGroupFilter.Past),
+                    onRefresh = {},
+                    onFilterSelected = {},
+                    now = now,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText(EXAM_DAY_TITLE).assertIsDisplayed()
+        composeRule.onNodeWithText("Synthetic past subject").assertIsDisplayed()
+    }
+
+    @Test
+    fun theDayChecklistStaysReadableAtTwoHundredPercentFont() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    ExamsScreen(
+                        state = populatedState,
+                        onRefresh = {},
+                        onFilterSelected = {},
+                        now = now,
+                    )
+                }
+            }
+        }
+
+        listOf(EXAM_DAY_TITLE, EXAM_ARRIVE, "Stationery").forEach {
+            composeRule.onNodeWithText(it).performScrollTo().assertIsDisplayed()
+        }
     }
 
     @Test
