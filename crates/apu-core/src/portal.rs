@@ -403,12 +403,53 @@ fn parse_campus_json(text: &str) -> Result<Vec<ScheduledClass>> {
     match serde_json::from_str::<Vec<ScheduledClass>>(text) {
         Ok(classes) => Ok(classes),
         Err(_) => match serde_json::from_str::<Vec<serde_json::Value>>(text) {
-            Ok(raw) => Ok(raw
+            Ok(raw) => raw
                 .into_iter()
-                .filter_map(|value| serde_json::from_value(value).ok())
-                .collect()),
+                .map(|value| salvage_campus_record(&value))
+                .collect::<Result<Vec<ScheduledClass>>>(),
             Err(_) => Err(CoreError::Parse),
         },
+    }
+}
+
+/// Keeps a record that failed strict deserialisation attributable to its room and day,
+/// with no usable times, so `CampusIndex` marks that room `Unknown` instead of the
+/// record vanishing and the room reading as vacant. A record whose room or day cannot
+/// be read as a real campus room/day cannot be attributed at all, so the whole load
+/// fails closed with `CoreError::Parse` (the existing Rooms load-error surface).
+fn salvage_campus_record(value: &serde_json::Value) -> Result<ScheduledClass> {
+    match serde_json::from_value::<ScheduledClass>(value.clone()) {
+        Ok(class) => Ok(class),
+        Err(_) => {
+            let object = value.as_object().ok_or(CoreError::Parse)?;
+            let string_field = |key: &str| {
+                object
+                    .get(key)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            };
+            let room = string_field("ROOM")
+                .filter(|room| !room.trim().is_empty())
+                .ok_or(CoreError::Parse)?;
+            let day = string_field("DAY")
+                .filter(|day| crate::campus::parse_weekday(day).is_some())
+                .ok_or(CoreError::Parse)?;
+            Ok(ScheduledClass {
+                intake: string_field("INTAKE"),
+                modid: string_field("MODID"),
+                module_name: string_field("MODULE_NAME"),
+                day: Some(day),
+                location: string_field("LOCATION"),
+                room: Some(room),
+                lecturer: string_field("LECTURER").or_else(|| string_field("NAME")),
+                // No usable times: CampusIndex treats the unparseable interval as
+                // malformed occupancy (Unknown), never as a free room.
+                time_from: None,
+                time_to: None,
+                time_from_iso: None,
+                time_to_iso: None,
+            })
+        }
     }
 }
 
@@ -788,6 +829,49 @@ mod tests {
                 .expect_err("XML must remain an error");
 
         assert!(!error.to_string().contains("synthetic-private-detail"));
+    }
+
+    #[test]
+    fn campus_numeric_time_record_is_preserved_as_unknown_not_dropped() {
+        let payload = r#"[
+            {"ROOM":"E-05-01","DAY":"MON","TIME_FROM":"09:00 AM","TIME_TO":"10:00 AM","MODULE_NAME":"Good"},
+            {"ROOM":"E-05-02","DAY":"MON","TIME_FROM":900,"TIME_TO":"11:00 AM","MODULE_NAME":"Bad"}
+        ]"#;
+
+        let classes = super::parse_campus_json(payload).expect("salvageable payload");
+
+        assert_eq!(classes.len(), 2);
+        let bad = classes
+            .iter()
+            .find(|record| record.room.as_deref() == Some("E-05-02"))
+            .expect("malformed record must be preserved");
+        assert_eq!(bad.day.as_deref(), Some("MON"));
+
+        let mut index = crate::campus::CampusIndex::build(&classes);
+        let results = index.availabilities(
+            chrono::Weekday::Mon,
+            540,
+            crate::campus::BlockFilter::All,
+            crate::campus::DurationFilter::All,
+            "",
+        );
+        let room = results
+            .iter()
+            .find(|result| result.room == "E-05-02")
+            .expect("malformed room must still appear");
+        assert!(matches!(room.status, crate::campus::RoomStatus::Unknown));
+        let good = results
+            .iter()
+            .find(|result| result.room == "E-05-01")
+            .expect("good room must appear");
+        assert!(!matches!(good.status, crate::campus::RoomStatus::Unknown));
+    }
+
+    #[test]
+    fn campus_record_without_attributable_room_or_day_fails_closed() {
+        assert!(super::parse_campus_json(r#"[{"ROOM":505,"DAY":"MON","TIME_FROM":"09:00 AM"}]"#).is_err());
+        assert!(super::parse_campus_json(r#"[{"ROOM":"E-05-02","DAY":1,"TIME_FROM":"09:00 AM"}]"#).is_err());
+        assert!(super::parse_campus_json(r#"["oops"]"#).is_err());
     }
 
     #[test]

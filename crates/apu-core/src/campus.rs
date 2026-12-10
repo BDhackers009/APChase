@@ -491,7 +491,7 @@ fn is_online_room(room: &str) -> bool {
         || room.contains("VIRTUAL")
 }
 
-fn parse_weekday(value: &str) -> Option<Weekday> {
+pub(crate) fn parse_weekday(value: &str) -> Option<Weekday> {
     match value.to_ascii_uppercase().as_str() {
         "MON" => Some(Weekday::Mon),
         "TUE" => Some(Weekday::Tue),
