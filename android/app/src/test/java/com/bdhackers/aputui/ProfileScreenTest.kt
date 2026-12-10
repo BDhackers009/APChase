@@ -5,11 +5,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.profile.ProfileScreen
@@ -161,10 +164,11 @@ class ProfileScreenTest {
             }
         }
 
-        composeRule.onNodeWithText("No intakes available for this TP.").assertIsDisplayed()
         composeRule.onNodeWithText("Couldn't load your profile. Try again.").assertIsDisplayed()
         composeRule.onNodeWithText("Retry").performClick()
         assertEquals(1, retries)
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        composeRule.onNodeWithText("No intakes available for this TP.").assertIsDisplayed()
     }
 
     @Test
@@ -187,6 +191,151 @@ class ProfileScreenTest {
 
         composeRule.onNodeWithText("View").assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("Switch student").assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun emergencyHotlineSectionShowsBothRowsVerbatim() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    onDialEmergency = { true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Emergency Hotline").assertIsDisplayed()
+        composeRule.onNodeWithText("Night Hotline").assertIsDisplayed()
+        composeRule.onNodeWithText("017-238 1300").assertIsDisplayed()
+        composeRule.onNodeWithText("(7:00 pm - 7:00 am)").assertIsDisplayed()
+        composeRule.onNodeWithText("Off-Day Hotline").assertIsDisplayed()
+        composeRule.onNodeWithText("017-379 1700").assertIsDisplayed()
+        composeRule.onNodeWithText("(Weekends and public holidays, 7:00 am - 7:00 pm)").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Call Night Hotline 017-238 1300").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Call Off-Day Hotline 017-379 1700").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Could not open the dialer. Try again.").assertCountEquals(0)
+    }
+
+    @Test
+    fun tappingEmergencyRowsFiresCallbackWithDisplayNumbers() {
+        val calls = mutableListOf<String>()
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    onDialEmergency = { displayNumber ->
+                        calls += displayNumber
+                        true
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Call Night Hotline 017-238 1300").performClick()
+        assertEquals(listOf("017-238 1300"), calls)
+
+        composeRule.onNodeWithContentDescription("Call Off-Day Hotline 017-379 1700").performClick()
+        assertEquals(listOf("017-238 1300", "017-379 1700"), calls)
+    }
+
+    @Test
+    fun failedDialShowsNoticeAndNextSuccessfulTapClearsIt() {
+        var dialResult = false
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    onDialEmergency = { dialResult },
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Call Night Hotline 017-238 1300").performClick()
+        composeRule.onNodeWithText("Could not open the dialer. Try again.").assertIsDisplayed()
+
+        dialResult = true
+        composeRule.onNodeWithContentDescription("Call Night Hotline 017-238 1300").performClick()
+        composeRule.onAllNodesWithText("Could not open the dialer. Try again.").assertCountEquals(0)
+    }
+
+    @Test
+    fun emergencyHotlineRendersWithDefaultDialCallback() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Emergency Hotline").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Call Night Hotline 017-238 1300").performClick()
+        composeRule.onNodeWithText("Could not open the dialer. Try again.").assertIsDisplayed()
+    }
+
+    @Test
+    fun emergencyHotlineRendersForBlankProfile() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = ProfileUiState(isLoading = false),
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    onDialEmergency = { true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Emergency Hotline").assertIsDisplayed()
+        composeRule.onNodeWithText("Night Hotline").assertIsDisplayed()
+        composeRule.onNodeWithText("017-238 1300").assertIsDisplayed()
+        composeRule.onNodeWithText("(7:00 pm - 7:00 am)").assertIsDisplayed()
+        composeRule.onNodeWithText("Off-Day Hotline").assertIsDisplayed()
+        composeRule.onNodeWithText("017-379 1700").assertIsDisplayed()
+        composeRule.onNodeWithText("(Weekends and public holidays, 7:00 am - 7:00 pm)").assertIsDisplayed()
+    }
+
+    @Test
+    fun increasedFontScaleKeepsEmergencyRowsAtLeast48Dp() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    ProfileScreen(
+                        state = savedProfile.copy(availableIntakes = listOf("INTAKE-OLD")),
+                        onLookupIntake = {},
+                        onQuickLookup = {},
+                        onSwitchStudent = {},
+                        onRetry = {},
+                        onDialEmergency = { true },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Call Night Hotline 017-238 1300")
+            .assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithContentDescription("Call Off-Day Hotline 017-379 1700")
+            .assertHeightIsAtLeast(48.dp)
     }
 }
 

@@ -1,7 +1,9 @@
 package com.bdhackers.aputui.profile
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.ui.theme.BoardAction
 import com.bdhackers.aputui.ui.theme.BoardActionVariant
@@ -39,9 +44,11 @@ fun ProfileScreen(
     onQuickLookup: () -> Unit,
     onSwitchStudent: () -> Unit,
     onRetry: () -> Unit,
+    onDialEmergency: (String) -> Boolean = { false },
 ) {
     val palette = boardPalette()
     var confirmingSwitch by remember { mutableStateOf(false) }
+    var dialFailed by remember { mutableStateOf(false) }
     LazyColumn(modifier = Modifier.fillMaxSize().background(palette.paper)) {
         item(key = "top") {
             BoardScreen {
@@ -84,6 +91,24 @@ fun ProfileScreen(
                 }
                 state.syncError?.let { error ->
                     BoardNotice(message = error, tone = BoardTone.Alert)
+                }
+                BoardSection(title = "Emergency Hotline")
+                if (dialFailed) {
+                    BoardNotice(message = "Could not open the dialer. Try again.", tone = BoardTone.Alert)
+                }
+                EmergencyHotline.entries.forEach { entry ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(role = Role.Button) {
+                                dialFailed = false
+                                dialFailed = !onDialEmergency(entry.displayNumber)
+                            }
+                            .semantics { contentDescription = "Call " + entry.label + " " + entry.displayNumber },
+                    ) {
+                        BoardRow(leading = entry.label, value = entry.displayNumber, footerText = entry.hours)
+                    }
                 }
                 BoardSection(title = "Available intakes", trailing = "${state.availableIntakes.size}")
             }
