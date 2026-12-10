@@ -33,6 +33,7 @@ import com.bdhackers.aputui.ui.theme.BoardAction
 import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardEmpty
 import com.bdhackers.aputui.ui.theme.BoardHeader
+import com.bdhackers.aputui.ui.theme.BoardMono
 import com.bdhackers.aputui.ui.theme.BoardNotice
 import com.bdhackers.aputui.ui.theme.BoardPill
 import com.bdhackers.aputui.ui.theme.BoardProgress
@@ -40,6 +41,7 @@ import com.bdhackers.aputui.ui.theme.BoardRow
 import com.bdhackers.aputui.ui.theme.BoardScreen
 import com.bdhackers.aputui.ui.theme.BoardSection
 import com.bdhackers.aputui.ui.theme.BoardTone
+import com.bdhackers.aputui.ui.theme.boardPalette
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -328,10 +330,13 @@ fun TimetableScreen(
 
 @Composable
 private fun ClassRow(klass: TimetableClass, onOpenRoom: (String, String) -> Unit) {
+    val palette = boardPalette()
     val room = klass.room.trim()
     val hasRoomChip = isSelectableRoom(room)
     BoardRow(
         leading = klass.time.ifBlank { "Time unavailable" },
+        leadingStyle = BoardMono,
+        leadingColor = palette.ink,
         value = klass.module.ifBlank { "Untitled class" },
         trailing = listOfNotNull(
             room.takeIf { it.isNotEmpty() && !hasRoomChip }?.let { "Room $it" },
@@ -369,9 +374,12 @@ private fun DayChip(day: String, selectedDay: String, onSelectDay: (String) -> U
 
 @Composable
 private fun RoomClassRow(row: RoomRow.Class) {
+    val palette = boardPalette()
     val stacked = LocalDensity.current.fontScale > STACK_ABOVE_FONT_SCALE
     BoardRow(
         leading = row.time,
+        leadingStyle = BoardMono,
+        leadingColor = palette.ink,
         leadingOnTop = stacked,
         value = row.module,
         trailing = listOfNotNull(
@@ -385,9 +393,12 @@ private fun RoomClassRow(row: RoomRow.Class) {
 
 @Composable
 private fun RoomFreeRow(row: RoomRow.Free) {
+    val palette = boardPalette()
     val stacked = LocalDensity.current.fontScale > STACK_ABOVE_FONT_SCALE
     BoardRow(
         leading = row.time,
+        leadingStyle = BoardMono,
+        leadingColor = palette.ink,
         leadingOnTop = stacked,
         value = ROOM_GAP_LABEL,
         valueStyle = BoardBody,

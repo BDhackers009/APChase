@@ -36,6 +36,7 @@ import com.bdhackers.aputui.ui.theme.BoardEmpty
 import com.bdhackers.aputui.ui.theme.BoardHeader
 import com.bdhackers.aputui.ui.theme.BoardLabel
 import com.bdhackers.aputui.ui.theme.BoardMono
+import com.bdhackers.aputui.ui.theme.BoardMonoValue
 import com.bdhackers.aputui.ui.theme.BoardNotice
 import com.bdhackers.aputui.ui.theme.BoardProgress
 import com.bdhackers.aputui.ui.theme.BoardRule
@@ -345,7 +346,7 @@ private fun ClassRow(classEvent: TimetableClass) {
     ) {
         Text(
             text = classEvent.time.ifBlank { "--:--" },
-            style = BoardMono,
+            style = BoardMonoValue,
             color = palette.signal,
         )
         Column(modifier = Modifier.weight(1f)) {

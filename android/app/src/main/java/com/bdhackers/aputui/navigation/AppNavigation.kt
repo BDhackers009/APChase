@@ -368,7 +368,10 @@ internal fun PrimaryNavigation(currentRoute: String?, navController: NavHostCont
     val palette = boardPalette()
     val density = LocalDensity.current
     val labelSize = with(density) {
-        (11.dp * density.fontScale.coerceAtMost(MAX_TAB_LABEL_SCALE)).toSp()
+        (12.dp * density.fontScale.coerceAtMost(MAX_TAB_LABEL_SCALE)).toSp()
+    }
+    val indexSize = with(density) {
+        (14.dp * density.fontScale.coerceAtMost(MAX_TAB_LABEL_SCALE)).toSp()
     }
     Row(
         modifier = Modifier
@@ -396,7 +399,7 @@ internal fun PrimaryNavigation(currentRoute: String?, navController: NavHostCont
             ) {
                 Text(
                     text = (index + 1).toString().padStart(2, '0'),
-                    style = BoardMono,
+                    style = BoardMono.copy(fontSize = indexSize),
                     color = if (selected) palette.signal else palette.muted,
                 )
                 Text(

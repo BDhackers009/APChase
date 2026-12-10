@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -111,15 +112,33 @@ val BoardValue = TextStyle(
 val BoardBody = TextStyle(fontSize = 15.sp, lineHeight = 21.sp)
 
 val BoardLabel = TextStyle(
-    fontSize = 12.sp,
-    lineHeight = 16.sp,
+    fontSize = 13.sp,
+    lineHeight = 18.sp,
     fontWeight = FontWeight.Medium,
+)
+
+val BoardSectionTitle = TextStyle(
+    fontSize = 14.sp,
+    lineHeight = 19.sp,
+    fontWeight = FontWeight.SemiBold,
+)
+
+val BoardActionLabel = TextStyle(
+    fontSize = 14.sp,
+    lineHeight = 19.sp,
+    fontWeight = FontWeight.SemiBold,
 )
 
 val BoardMono = TextStyle(
     fontFamily = FontFamily.Monospace,
-    fontSize = 13.sp,
-    lineHeight = 18.sp,
+    fontSize = 14.sp,
+    lineHeight = 19.sp,
+)
+
+val BoardMonoValue = TextStyle(
+    fontFamily = FontFamily.Monospace,
+    fontSize = 16.sp,
+    lineHeight = 20.sp,
 )
 
 enum class BoardTone { Signal, Caution, Alert, Neutral }
@@ -153,7 +172,7 @@ fun BoardHeader(
     var menuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Bottom,
+        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -221,8 +240,8 @@ fun BoardSection(
         }
         Text(
             text = title,
-            style = BoardLabel,
-            color = palette.muted,
+            style = BoardSectionTitle,
+            color = palette.ink,
             modifier = Modifier.weight(1f).semantics { heading() },
         )
         if (trailing != null) {
@@ -251,6 +270,8 @@ fun BoardRow(
     trailing: String? = null,
     mono: Boolean = false,
     leadingOnTop: Boolean = false,
+    leadingStyle: TextStyle = BoardLabel,
+    leadingColor: Color? = null,
     valueStyle: TextStyle = BoardValue,
     valueMuted: Boolean = false,
     footerText: String? = null,
@@ -267,18 +288,18 @@ fun BoardRow(
         if (!leadingOnTop) {
             Text(
                 text = leading,
-                style = BoardLabel,
-                color = palette.muted,
+                style = leadingStyle,
+                color = leadingColor ?: palette.muted,
                 modifier = Modifier.widthIn(min = 64.dp),
             )
         }
         Column(modifier = Modifier.weight(1f)) {
             if (leadingOnTop) {
-                Text(text = leading, style = BoardLabel, color = palette.muted)
+                Text(text = leading, style = leadingStyle, color = leadingColor ?: palette.muted)
             }
             Text(
                 text = value,
-                style = if (mono) BoardMono else valueStyle,
+                style = if (mono) BoardMonoValue else valueStyle,
                 color = if (valueMuted) palette.muted else palette.ink,
             )
             if (trailing != null) {
@@ -307,7 +328,7 @@ fun BoardPill(text: String, tone: BoardTone) {
     Text(
         text = text,
         style = BoardLabel,
-        color = boardPalette().ink,
+        color = color,
         modifier = Modifier
             .clip(RoundedCornerShape(3.dp))
             .background(color.copy(alpha = 0.12f))
@@ -331,23 +352,28 @@ fun BoardAction(
     val palette = boardPalette()
     val description = contentDescription
     val active = enabled && !loading
-    val filled = active && (
-        variant == BoardActionVariant.Primary ||
-            (variant == BoardActionVariant.Filter && selected)
-        )
+    val filled = active && variant == BoardActionVariant.Primary
     val background = when {
         !active -> palette.wash
         filled -> palette.signal
         variant == BoardActionVariant.Filter -> palette.wash
-        else -> palette.paper
+        else -> palette.wash
     }
     val foreground = when {
         !active -> palette.muted
         filled -> palette.signalInk
-        variant == BoardActionVariant.Quiet -> palette.signal
+        variant == BoardActionVariant.Filter && selected -> palette.signal
+        variant == BoardActionVariant.Quiet -> palette.ink
         else -> palette.ink
     }
-    val outline = if (variant == BoardActionVariant.Quiet && active) palette.signal else Color.Transparent
+    val outline = when {
+        variant == BoardActionVariant.Primary -> Color.Transparent
+        !active -> palette.muted.copy(alpha = 0.35f)
+        variant == BoardActionVariant.Filter && selected -> palette.signal
+        variant == BoardActionVariant.Filter -> palette.muted
+        variant == BoardActionVariant.Quiet -> palette.muted
+        else -> Color.Transparent
+    }
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -369,7 +395,7 @@ fun BoardAction(
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = label, style = BoardLabel, color = foreground)
+        Text(text = label, style = BoardActionLabel, color = foreground, textAlign = TextAlign.Center)
     }
 }
 
@@ -402,6 +428,7 @@ fun BoardNotice(
         modifier = Modifier
             .fillMaxWidth()
             .background(palette.wash)
+            .border(1.dp, color)
             .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
         horizontalArrangement = Arrangement.spacedBy(12.dp),

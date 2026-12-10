@@ -244,7 +244,8 @@ private fun NextClassBlock(
             text = heroTime ?: "--:--",
             style = BoardDisplay,
             color = palette.ink,
-            modifier = Modifier.semantics {
+            maxLines = 1,
+            modifier = Modifier.weight(1f).semantics {
                 contentDescription = if (phase == ClassPhase.InProgress) {
                     "Class ends at " + (heroTime ?: "unknown time")
                 } else {
@@ -519,7 +520,7 @@ private fun LowestAttendanceBlock(strip: LowestAttendanceStrip) {
             if (strip.totalClasses == 1) "class" else "classes",
         ),
         style = BoardBody,
-        color = boardPalette().muted,
+        color = boardPalette().ink,
     )
 }
 

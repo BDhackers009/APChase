@@ -248,8 +248,8 @@ private fun SummarySubjectRow(subject: SubjectSummary) {
         Text(
             text = (subject.totalClasses - subject.absent).toString() + "/" +
                 subject.totalClasses.toString() + " classes · " + percentLabel(subject.percent),
-            style = BoardLabel,
-            color = palette.muted,
+            style = BoardBody,
+            color = palette.ink,
         )
     }
     BoardRule()
