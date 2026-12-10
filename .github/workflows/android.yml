@@ -30,14 +30,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-37.0 build-tools;37.0.0
-
-      - name: Install Android NDK
-        uses: nttld/setup-ndk@v1
-        id: ndk
-        with:
-          ndk-version: r28c
-          local-cache: true
+          packages: platform-tools platforms;android-37.0 build-tools;37.0.0 ndk;28.2.13676358
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -59,7 +52,7 @@ jobs:
 
       - name: Build Android library and Kotlin bindings
         env:
-          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
         run: bash scripts/build-android.sh
 
       - name: Test and assemble APKs
