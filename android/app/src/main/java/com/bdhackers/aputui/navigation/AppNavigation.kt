@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -49,6 +50,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.launch
+import java.time.Instant
 import com.bdhackers.aputui.attendance.AttendanceScreen
 import com.bdhackers.aputui.attendance.AttendanceViewModel
 import com.bdhackers.aputui.auth.AuthApi
@@ -63,7 +65,11 @@ import com.bdhackers.aputui.profile.ProfileUiState
 import com.bdhackers.aputui.profile.ProfileViewModel
 import com.bdhackers.aputui.rooms.RoomsScreen
 import com.bdhackers.aputui.rooms.RoomsViewModel
+import com.bdhackers.aputui.schedule.ALL_DAYS
+import com.bdhackers.aputui.schedule.IcsCalendarBuilder
+import com.bdhackers.aputui.schedule.IcsShareHelper
 import com.bdhackers.aputui.schedule.TimetableScreen
+import com.bdhackers.aputui.schedule.TimetableViewMode
 import com.bdhackers.aputui.schedule.TimetableViewModel
 import com.bdhackers.aputui.today.TodayScreen
 import com.bdhackers.aputui.today.TodayViewModel
@@ -180,6 +186,7 @@ fun AppNavigation(
             }
             composable(Route.Timetable) {
                 val timetableState by timetableViewModel.state.collectAsStateWithLifecycle()
+                val context = LocalContext.current
                 TimetableScreen(
                     state = timetableState,
                     onRefresh = timetableViewModel::refresh,
@@ -190,6 +197,29 @@ fun AppNavigation(
                     onSelectViewMode = timetableViewModel::setViewMode,
                     onOpenRoom = timetableViewModel::openRoom,
                     onCloseRoom = timetableViewModel::closeRoom,
+                    onExportCalendar = {
+                        val monday = timetableState.calendarWeekMonday
+                            ?: return@TimetableScreen false
+                        val export = IcsCalendarBuilder.build(
+                            classes = timetableState.calendarViewedClasses,
+                            weekMonday = monday,
+                            now = Instant.now(),
+                        )
+                        val text = export.text ?: return@TimetableScreen false
+                        val specificWeekday = if (
+                            timetableState.viewMode == TimetableViewMode.Day &&
+                            timetableState.selectedDay != ALL_DAYS
+                        ) {
+                            timetableState.selectedDay
+                        } else {
+                            null
+                        }
+                        IcsShareHelper.shareCalendar(
+                            context = context,
+                            content = text,
+                            fileName = IcsCalendarBuilder.exportFileName(monday, specificWeekday),
+                        )
+                    },
                 )
             }
             composable(Route.Exams) {
