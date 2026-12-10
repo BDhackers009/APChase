@@ -18,7 +18,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.banner.BreakBanner
 import com.bdhackers.aputui.banner.BreakSignals
@@ -52,7 +51,6 @@ private val ApuZone = ZoneOffset.ofHours(8)
 private val WeekLabelFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 private val WeekShortFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private val TodayFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
-private const val STACK_ABOVE_FONT_SCALE = 1.3f
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -287,20 +285,19 @@ fun TimetableScreen(
                     item(key = group.day) {
                         BoardSection(
                             title = weekDayFullLabel(group.day),
-                            trailing = if (
-                                group.day == todayWeekday && state.week == state.currentWeek
-                            ) {
-                                "Today"
-                            } else {
-                                null
-                            },
+                            trailing = weekSectionTrailing(
+                                groupDay = group.day,
+                                todayWeekday = todayWeekday,
+                                isCurrentWeek = state.week == state.currentWeek,
+                                weekMonday = state.calendarWeekMonday,
+                            ),
                         )
                     }
                     items(
                         items = group.classes,
                         key = { klass -> classKey(klass) },
                     ) { klass ->
-                        ClassRow(klass = klass, onOpenRoom = onOpenRoom)
+                        ClassRow(klass = klass, onOpenRoom = onOpenRoom, showFooter = false)
                     }
                 }
             }
@@ -312,7 +309,7 @@ fun TimetableScreen(
             )
 
             if (!state.loading && state.visibleClasses.isEmpty() && breakBanner != BreakBanner.Week) {
-                BoardEmpty("No classes for the week of ${weekLabel(state.week)}.")
+                BoardEmpty(dayEmptyCopy(state.selectedDay, now.dayOfWeek.name.take(3), state.week))
             }
 
             LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -329,7 +326,11 @@ fun TimetableScreen(
 }
 
 @Composable
-private fun ClassRow(klass: TimetableClass, onOpenRoom: (String, String) -> Unit) {
+private fun ClassRow(
+    klass: TimetableClass,
+    onOpenRoom: (String, String) -> Unit,
+    showFooter: Boolean = true,
+) {
     val palette = boardPalette()
     val room = klass.room.trim()
     val hasRoomChip = isSelectableRoom(room)
@@ -343,10 +344,14 @@ private fun ClassRow(klass: TimetableClass, onOpenRoom: (String, String) -> Unit
             klass.loc.takeIf { it.isNotBlank() },
             klass.lecturer.takeIf { it.isNotBlank() }?.let { "Lecturer $it" },
         ).joinToString(separator = " · "),
-        footerText = listOfNotNull(
-            klass.date.takeIf { it.isNotBlank() },
-            klass.weekday.takeIf { it.isNotBlank() },
-        ).joinToString(separator = " · ").ifBlank { null },
+        footerText = if (showFooter) {
+            listOfNotNull(
+                klass.date.takeIf { it.isNotBlank() },
+                klass.weekday.takeIf { it.isNotBlank() },
+            ).joinToString(separator = " · ").ifBlank { null }
+        } else {
+            null
+        },
         actions = if (hasRoomChip) {
             {
                 BoardAction(
@@ -375,12 +380,10 @@ private fun DayChip(day: String, selectedDay: String, onSelectDay: (String) -> U
 @Composable
 private fun RoomClassRow(row: RoomRow.Class) {
     val palette = boardPalette()
-    val stacked = LocalDensity.current.fontScale > STACK_ABOVE_FONT_SCALE
     BoardRow(
         leading = row.time,
         leadingStyle = BoardMono,
         leadingColor = palette.ink,
-        leadingOnTop = stacked,
         value = row.module,
         trailing = listOfNotNull(
             row.intakes.takeIf { it.isNotEmpty() }?.let { "Intakes " + it.joinToString(", ") },
@@ -394,12 +397,10 @@ private fun RoomClassRow(row: RoomRow.Class) {
 @Composable
 private fun RoomFreeRow(row: RoomRow.Free) {
     val palette = boardPalette()
-    val stacked = LocalDensity.current.fontScale > STACK_ABOVE_FONT_SCALE
     BoardRow(
         leading = row.time,
         leadingStyle = BoardMono,
         leadingColor = palette.ink,
-        leadingOnTop = stacked,
         value = ROOM_GAP_LABEL,
         valueStyle = BoardBody,
         valueMuted = true,
@@ -415,6 +416,33 @@ private fun weekLabel(week: String): String =
 
 private fun weekShortLabel(week: String): String =
     runCatching { LocalDate.parse(week).format(WeekShortFormat) }.getOrDefault(week)
+
+private fun weekSectionTrailing(
+    groupDay: String,
+    todayWeekday: String,
+    isCurrentWeek: Boolean,
+    weekMonday: LocalDate?,
+): String? {
+    if (groupDay.equals(todayWeekday, ignoreCase = true) && isCurrentWeek) return "Today"
+    val monday = weekMonday ?: return null
+    val offset = when (groupDay.trim().uppercase(Locale.ENGLISH)) {
+        "MON" -> 0
+        "TUE" -> 1
+        "WED" -> 2
+        "THU" -> 3
+        "FRI" -> 4
+        "SAT" -> 5
+        "SUN" -> 6
+        else -> return null
+    }
+    return monday.plusDays(offset.toLong()).format(WeekShortFormat)
+}
+
+private fun dayEmptyCopy(selectedDay: String, todayWeekday: String, week: String): String = when {
+    selectedDay == ALL_DAYS -> "No classes for the week of " + weekLabel(week) + "."
+    selectedDay.equals(todayWeekday, ignoreCase = true) -> "No classes today."
+    else -> "No classes on " + weekDayFullLabel(selectedDay) + "."
+}
 
 private fun weekDayFullLabel(day: String): String =
     when (day.trim().uppercase(Locale.ENGLISH)) {

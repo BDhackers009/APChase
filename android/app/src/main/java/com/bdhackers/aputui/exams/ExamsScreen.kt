@@ -89,17 +89,24 @@ fun ExamsScreen(
             )
         }
 
+        val allGroupsEmpty = state.upcoming.isEmpty() && state.past.isEmpty() && state.unknownDate.isEmpty()
+        val collapseAllEmpty = allGroupsEmpty && state.filter == ExamGroupFilter.All
+
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            if (collapseAllEmpty) {
+                item(key = "empty-all") { BoardEmpty("No exams found.") }
+            }
+
             if (state.upcoming.isNotEmpty()) {
                 item(key = "exam-checklist") { ExamChecklistCard() }
             }
 
-            if (state.shows(ExamGroupFilter.Upcoming)) {
+            if (!collapseAllEmpty && state.shows(ExamGroupFilter.Upcoming)) {
                 item(key = "section-upcoming") {
                     BoardSection(
                         index = "01",
                         title = "Upcoming",
-                        trailing = state.upcoming.size.toString(),
+                        trailing = state.upcoming.size.takeIf { it > 0 }?.toString(),
                     )
                 }
                 if (state.upcoming.isEmpty()) {
@@ -111,12 +118,12 @@ fun ExamsScreen(
                 }
             }
 
-            if (state.shows(ExamGroupFilter.Past)) {
+            if (!collapseAllEmpty && state.shows(ExamGroupFilter.Past)) {
                 item(key = "section-past") {
                     BoardSection(
                         index = "02",
                         title = "Past",
-                        trailing = state.past.size.toString(),
+                        trailing = state.past.size.takeIf { it > 0 }?.toString(),
                     )
                 }
                 if (state.past.isEmpty()) {
@@ -128,12 +135,12 @@ fun ExamsScreen(
                 }
             }
 
-            if (state.shows(ExamGroupFilter.Unknown)) {
+            if (!collapseAllEmpty && state.shows(ExamGroupFilter.Unknown)) {
                 item(key = "section-unknown") {
                     BoardSection(
                         index = "03",
                         title = "Unknown dates",
-                        trailing = state.unknownDateCount.toString(),
+                        trailing = state.unknownDateCount.takeIf { it > 0 }?.toString(),
                     )
                 }
                 if (state.unknownDate.isEmpty()) {
@@ -166,7 +173,9 @@ private fun ExamDetail(exam: Exam) {
         BoardRow(leading = "Module", value = exam.module ?: "Not provided", mono = true)
         BoardRow(leading = "Subject", value = exam.subject ?: "Not provided")
         BoardRow(leading = "Venue", value = exam.venue ?: "Not provided", mono = true)
-        exam.endDate?.let { BoardRow(leading = "Ends", value = dateLabel(it), mono = true) }
+        if (exam.until == null) {
+            exam.endDate?.let { BoardRow(leading = "Ends", value = dateLabel(it), mono = true) }
+        }
         exam.resultDate?.let { BoardRow(leading = "Result", value = dateLabel(it), mono = true) }
     }
 }

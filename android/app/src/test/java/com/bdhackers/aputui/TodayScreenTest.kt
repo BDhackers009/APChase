@@ -67,6 +67,9 @@ class TodayScreenTest {
         composeRule.onAllNodesWithText("Room TEST-ROOM").onFirst().assertIsDisplayed()
         composeRule.onNodeWithText("Today's classes").assertIsDisplayed()
         composeRule.onAllNodesWithText("11:00 - 12:00").onFirst().assertIsDisplayed()
+        // P2-1: timetable freshness trails only on 01, not repeated on 02.
+        composeRule.onAllNodesWithText("Updated 1 hr ago").assertCountEquals(1)
+        composeRule.onAllNodesWithText("Updated 2 hrs ago").assertCountEquals(1)
     }
 
     @Test
@@ -185,6 +188,59 @@ class TodayScreenTest {
         composeRule.onNodeWithText("No more classes today").assertIsDisplayed()
         composeRule.onNodeWithText("Next: Thu, 26 Nov, 10:45").assertIsDisplayed()
         composeRule.onNodeWithText("No classes left today.").assertIsDisplayed()
+    }
+
+    @Test
+    fun breakBannerWithNoMoreClassesTodaySkipsSection02() {
+        val evening = OffsetDateTime.parse("2026-11-25T18:00:00+08:00")
+        val tomorrow = nextClass.copy(
+            start = "2026-11-26T10:45:00+08:00",
+            end = "2026-11-26T12:45:00+08:00",
+        )
+        val state = populatedState.copy(
+            nextClass = tomorrow,
+            todayClasses = emptyList(),
+            hasTimetableData = true,
+            hasClassesToday = false,
+        )
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = state, onRefresh = {}, clock = fixedClock(evening))
+            }
+        }
+
+        composeRule.onNodeWithText(NO_CLASSES_TODAY).assertIsDisplayed()
+        composeRule.onNodeWithText("No more classes today").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Today's classes").assertCountEquals(0)
+        composeRule.onAllNodesWithText("No classes left today.").assertCountEquals(0)
+        composeRule.onAllNodesWithText("02").assertCountEquals(0)
+        composeRule.onNodeWithText("Next exam").assertIsDisplayed()
+        composeRule.onNodeWithText("03").assertIsDisplayed()
+    }
+
+    @Test
+    fun noMoreClassesTodayKeepsSection02WhenBreakBannerAbsent() {
+        val evening = OffsetDateTime.parse("2026-11-25T18:00:00+08:00")
+        val tomorrow = nextClass.copy(
+            start = "2026-11-26T10:45:00+08:00",
+            end = "2026-11-26T12:45:00+08:00",
+        )
+        val state = populatedState.copy(
+            nextClass = tomorrow,
+            todayClasses = emptyList(),
+            hasTimetableData = true,
+            hasClassesToday = true,
+        )
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = state, onRefresh = {}, clock = fixedClock(evening))
+            }
+        }
+
+        composeRule.onAllNodesWithText(NO_CLASSES_TODAY).assertCountEquals(0)
+        composeRule.onNodeWithText("Today's classes").assertIsDisplayed()
+        composeRule.onNodeWithText("No classes left today.").assertIsDisplayed()
+        composeRule.onNodeWithText("02").assertIsDisplayed()
     }
 
     @Test

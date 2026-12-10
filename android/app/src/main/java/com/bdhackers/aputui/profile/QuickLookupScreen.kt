@@ -347,7 +347,7 @@ private fun ClassRow(classEvent: TimetableClass) {
         Text(
             text = classEvent.time.ifBlank { "--:--" },
             style = BoardMonoValue,
-            color = palette.signal,
+            color = palette.ink,
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(text = classEvent.module, style = BoardValue, color = palette.ink)

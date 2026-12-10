@@ -371,7 +371,7 @@ internal fun PrimaryNavigation(currentRoute: String?, navController: NavHostCont
     val palette = boardPalette()
     val density = LocalDensity.current
     val labelSize = with(density) {
-        (12.dp * density.fontScale.coerceAtMost(MAX_TAB_LABEL_SCALE)).toSp()
+        (13.dp * density.fontScale.coerceAtMost(MAX_TAB_LABEL_SCALE)).toSp()
     }
     val indexSize = with(density) {
         (14.dp * density.fontScale.coerceAtMost(MAX_TAB_LABEL_SCALE)).toSp()

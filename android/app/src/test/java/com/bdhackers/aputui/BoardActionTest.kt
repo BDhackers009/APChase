@@ -12,6 +12,8 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
@@ -19,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
 import com.bdhackers.aputui.ui.theme.BoardAction
 import com.bdhackers.aputui.ui.theme.BoardActionVariant
+import com.bdhackers.aputui.ui.theme.BoardEmpty
 import com.bdhackers.aputui.ui.theme.BoardRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -157,6 +160,67 @@ class BoardActionTest {
         )
 
         composeRule.onNodeWithText("Room TEST-ROOM").performClick()
+        assertEquals(1, clicks)
+    }
+
+    @Test
+    fun boardRowKeepsLeadingBesideValueAtNormalFontScale() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1f)) {
+                ApuCompanionTheme {
+                    BoardRow(leading = "LABEL", value = "VALUE")
+                }
+            }
+        }
+
+        val leading = composeRule.onNodeWithText("LABEL").getUnclippedBoundsInRoot()
+        val value = composeRule.onNodeWithText("VALUE").getUnclippedBoundsInRoot()
+        assertTrue("value should sit to the right of leading at 1.0", value.left.value > leading.right.value - 1f)
+        assertTrue("value should align beside leading at 1.0", value.top.value < leading.bottom.value)
+    }
+
+    @Test
+    fun boardRowStacksLeadingAboveValueAtDoubleFontScale() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                ApuCompanionTheme {
+                    BoardRow(leading = "LABEL", value = "VALUE")
+                }
+            }
+        }
+
+        val leading = composeRule.onNodeWithText("LABEL").getUnclippedBoundsInRoot()
+        val value = composeRule.onNodeWithText("VALUE").getUnclippedBoundsInRoot()
+        assertTrue(
+            "value should sit below leading at 2.0",
+            value.top.value >= leading.bottom.value - 1f,
+        )
+    }
+
+    @Test
+    fun boardEmptyWithoutActionShowsOnlyTheMessage() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                BoardEmpty(message = "Nothing here.")
+            }
+        }
+
+        composeRule.onNodeWithText("Nothing here.").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Refresh").assertCountEquals(0)
+    }
+
+    @Test
+    fun boardEmptyWithActionRendersQuietActionAndReportsTap() {
+        var clicks = 0
+        composeRule.setContent {
+            ApuCompanionTheme {
+                BoardEmpty(message = "Nothing here.", actionLabel = "Refresh", onAction = { clicks += 1 })
+            }
+        }
+
+        composeRule.onNodeWithText("Nothing here.").assertIsDisplayed()
+        composeRule.onNode(hasClickAction() and hasText("Refresh")).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Refresh").performClick()
         assertEquals(1, clicks)
     }
 }

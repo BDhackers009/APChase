@@ -532,6 +532,71 @@ class TimetableScreenTest {
     }
 
     @Test
+    fun weekModeHidesRowFooterAndShowsShortDateInSectionTrailing() {
+        render(
+            populatedState.copy(
+                viewMode = TimetableViewMode.Week,
+                currentWeek = "2026-12-07",
+            ),
+        )
+
+        composeRule.onNodeWithText("Monday").assertIsDisplayed()
+        composeRule.onNodeWithText("30 Nov").assertIsDisplayed()
+        composeRule.onNodeWithText("Wednesday").assertIsDisplayed()
+        composeRule.onNodeWithText("2 Dec").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Mon, 30-Nov-2026 · MON").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Wed, 2-Dec-2026 · WED").assertCountEquals(0)
+    }
+
+    @Test
+    fun weekModeTodaySectionTrailingIsTodayInCurrentWeek() {
+        render(
+            populatedState.copy(
+                viewMode = TimetableViewMode.Week,
+                currentWeek = "2026-11-30",
+            ),
+        )
+
+        composeRule.onNodeWithText("Today").assertIsDisplayed()
+        composeRule.onNodeWithText("2 Dec").assertIsDisplayed()
+        composeRule.onAllNodesWithText("30 Nov").assertCountEquals(0)
+    }
+
+    @Test
+    fun dayModeKeepsRowFooter() {
+        render(populatedState)
+
+        composeRule.onNodeWithText("Mon, 30-Nov-2026 · MON").assertIsDisplayed()
+    }
+
+    @Test
+    fun dayModeEmptyForTodayShowsTodayCopy() {
+        render(
+            populatedState.copy(
+                classes = listOf(wednesdayClass),
+                selectedDay = "MON",
+            ),
+        )
+
+        composeRule.onNodeWithText("No classes today.").assertIsDisplayed()
+        composeRule.onAllNodesWithText("No classes for the week of 30 Nov 2026.").assertCountEquals(0)
+    }
+
+    @Test
+    fun dayModeEmptyForOtherSpecificDayShowsFullWeekdayCopy() {
+        render(
+            populatedState.copy(
+                classes = listOf(mondayClass),
+                selectedDay = "WED",
+            ),
+        )
+
+        composeRule.onNodeWithText("No classes on Wednesday.").assertIsDisplayed()
+        composeRule.onAllNodesWithText("No classes today.").assertCountEquals(0)
+        composeRule.onAllNodesWithText("No classes for the week of 30 Nov 2026.").assertCountEquals(0)
+    }
+
+    @Test
     fun weekModeEmptyWeekShowsTheEmptyMessage() {
         render(
             populatedState.copy(

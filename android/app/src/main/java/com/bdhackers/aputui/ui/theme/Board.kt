@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -65,7 +66,7 @@ data class BoardPalette(
 private val Paper = BoardPalette(
     paper = Color(0xFFF5F3ED),
     ink = Color(0xFF16170F),
-    muted = Color(0xFF66685E),
+    muted = Color(0xFF55584D),
     rule = Color(0xFFD7D5C8),
     wash = Color(0xFFEAE7DC),
     signal = Color(0xFF2C6349),
@@ -118,8 +119,8 @@ val BoardLabel = TextStyle(
 )
 
 val BoardSectionTitle = TextStyle(
-    fontSize = 14.sp,
-    lineHeight = 19.sp,
+    fontSize = 15.sp,
+    lineHeight = 20.sp,
     fontWeight = FontWeight.SemiBold,
 )
 
@@ -193,7 +194,7 @@ fun BoardHeader(
                     Icon(
                         imageVector = Icons.Default.MoreVert,
                         contentDescription = null,
-                        tint = palette.muted,
+                        tint = palette.ink,
                     )
                 }
                 DropdownMenu(
@@ -262,6 +263,9 @@ fun BoardRule() {
     ) {}
 }
 
+/** Font scale above which BoardRow stacks its leading label over the value. Single source for Room rows and the BoardRow auto-stack. */
+private const val STACK_ABOVE_FONT_SCALE = 1.3f
+
 @Composable
 fun BoardRow(
     modifier: Modifier = Modifier,
@@ -269,7 +273,7 @@ fun BoardRow(
     value: String,
     trailing: String? = null,
     mono: Boolean = false,
-    leadingOnTop: Boolean = false,
+    leadingOnTop: Boolean? = null,
     leadingStyle: TextStyle = BoardLabel,
     leadingColor: Color? = null,
     valueStyle: TextStyle = BoardValue,
@@ -278,6 +282,7 @@ fun BoardRow(
     actions: (@Composable () -> Unit)? = null,
 ) {
     val palette = boardPalette()
+    val stackedLeading = leadingOnTop ?: (LocalDensity.current.fontScale > STACK_ABOVE_FONT_SCALE)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -285,7 +290,7 @@ fun BoardRow(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!leadingOnTop) {
+        if (!stackedLeading) {
             Text(
                 text = leading,
                 style = leadingStyle,
@@ -294,7 +299,7 @@ fun BoardRow(
             )
         }
         Column(modifier = Modifier.weight(1f)) {
-            if (leadingOnTop) {
+            if (stackedLeading) {
                 Text(text = leading, style = leadingStyle, color = leadingColor ?: palette.muted)
             }
             Text(
@@ -405,8 +410,8 @@ fun BoardProgress(description: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(2.dp)
-            .background(palette.rule)
+            .height(3.dp)
+            .background(palette.muted)
             .semantics { contentDescription = description },
     ) {}
 }
@@ -466,12 +471,21 @@ fun APChaseMark(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun BoardEmpty(message: String) {
+fun BoardEmpty(
+    message: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
     val palette = boardPalette()
-    Text(
-        text = message,
-        style = BoardBody,
-        color = palette.muted,
-        modifier = Modifier.padding(vertical = 12.dp),
-    )
+    Column {
+        Text(
+            text = message,
+            style = BoardBody,
+            color = palette.muted,
+            modifier = Modifier.padding(vertical = 12.dp),
+        )
+        if (actionLabel != null && onAction != null) {
+            BoardAction(label = actionLabel, onClick = onAction, variant = BoardActionVariant.Quiet)
+        }
+    }
 }

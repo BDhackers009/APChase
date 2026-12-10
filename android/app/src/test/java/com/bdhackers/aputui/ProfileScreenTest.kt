@@ -3,7 +3,9 @@ package com.bdhackers.aputui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -11,6 +13,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.Density
@@ -19,6 +22,7 @@ import com.bdhackers.aputui.profile.ProfileScreen
 import com.bdhackers.aputui.profile.ProfileUiState
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -105,6 +109,47 @@ class ProfileScreenTest {
         composeRule.onNodeWithText("Switch student").performClick()
 
         assertEquals(1, switches)
+    }
+
+    @Test
+    fun confirmingSwitchDemotesLookupFromPrimary() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                )
+            }
+        }
+
+        fun textColor(label: String): androidx.compose.ui.graphics.Color {
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(label)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return layouts.first().layoutInput.style.color
+        }
+
+        val lookupBefore = textColor("Look up a student")
+        // Move to switch-confirm state: "Look up a student" must no longer be the
+        // filled Primary (signalInk on signal); it renders Quiet (ink) while the
+        // confirm "Switch student" is the sole Primary.
+        composeRule.onNodeWithText("Switch student").performClick()
+        composeRule.onNodeWithText("Switch student").assertIsDisplayed()
+        val lookupDuring = textColor("Look up a student")
+        val confirmColor = textColor("Switch student")
+        assertNotEquals(
+            "Look up a student should be demoted from Primary while confirming",
+            lookupBefore,
+            lookupDuring,
+        )
+        assertEquals(
+            "Switch student confirm should keep the Primary text colour",
+            lookupBefore,
+            confirmColor,
+        )
     }
 
     @Test

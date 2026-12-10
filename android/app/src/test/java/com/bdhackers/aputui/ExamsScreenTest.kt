@@ -124,7 +124,7 @@ class ExamsScreenTest {
     }
 
     @Test
-    fun emptyGroupsShowExplicitMessages() {
+    fun allEmptyGroupsCollapseToOneEmptyMessage() {
         composeRule.setContent {
             ApuCompanionTheme {
                 ExamsScreen(
@@ -136,9 +136,91 @@ class ExamsScreenTest {
             }
         }
 
+        composeRule.onNodeWithText("No exams found.").assertIsDisplayed()
+        composeRule.onAllNodesWithText("No upcoming exams.").assertCountEquals(0)
+        composeRule.onAllNodesWithText("No past exams.").assertCountEquals(0)
+        composeRule.onAllNodesWithText("No exams with unknown dates.").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Unknown dates").assertCountEquals(0)
+        composeRule.onAllNodesWithText("01").assertCountEquals(0)
+        composeRule.onAllNodesWithText("02").assertCountEquals(0)
+        composeRule.onAllNodesWithText("03").assertCountEquals(0)
+        composeRule.onAllNodesWithText("0").assertCountEquals(0)
+    }
+
+    @Test
+    fun selectedFilterKeepsItsPerGroupEmptyMessageWhenAllGroupsAreEmpty() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ExamsScreen(
+                    state = ExamsUiState(
+                        loading = false,
+                        stale = false,
+                        filter = ExamGroupFilter.Upcoming,
+                    ),
+                    onRefresh = {},
+                    onFilterSelected = {},
+                    now = now,
+                )
+            }
+        }
+
         composeRule.onNodeWithText("No upcoming exams.").assertIsDisplayed()
-        composeRule.onNodeWithText("No past exams.").assertIsDisplayed()
-        composeRule.onNodeWithText("No exams with unknown dates.").assertIsDisplayed()
+        composeRule.onAllNodesWithText("No exams found.").assertCountEquals(0)
+        composeRule.onAllNodesWithText("No past exams.").assertCountEquals(0)
+    }
+
+    @Test
+    fun mixedStateOmitsZeroCountTrailingButKeepsPositiveCounts() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ExamsScreen(
+                    state = populatedState.copy(upcoming = emptyList()),
+                    onRefresh = {},
+                    onFilterSelected = {},
+                    now = now,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("No upcoming exams.").assertIsDisplayed()
+        composeRule.onAllNodesWithText("0").assertCountEquals(0)
+        composeRule.onAllNodesWithText("1").assertCountEquals(2)
+    }
+
+    @Test
+    fun endsRowIsHiddenWhenUntilIsPresent() {
+        val exam = upcomingExam.copy(endDate = "2026-11-27T11:00:00+08:00")
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ExamsScreen(
+                    state = populatedState.copy(upcoming = listOf(exam)),
+                    onRefresh = {},
+                    onFilterSelected = {},
+                    now = now,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Until 27 Nov, 11:00").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Ends").assertCountEquals(0)
+    }
+
+    @Test
+    fun endsRowIsShownWhenUntilIsNull() {
+        val exam = upcomingExam.copy(until = null, endDate = "2026-11-27T11:00:00+08:00")
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ExamsScreen(
+                    state = populatedState.copy(upcoming = listOf(exam)),
+                    onRefresh = {},
+                    onFilterSelected = {},
+                    now = now,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Ends").assertIsDisplayed()
+        composeRule.onNodeWithText("27 Nov, 11:00").assertIsDisplayed()
     }
 
     @Test

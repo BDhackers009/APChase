@@ -67,7 +67,8 @@ fun ProfileScreen(
                 BoardAction(
                     label = "Look up a student",
                     onClick = onQuickLookup,
-                    variant = BoardActionVariant.Primary,
+                    modifier = if (confirmingSwitch) Modifier else Modifier.fillMaxWidth(),
+                    variant = if (confirmingSwitch) BoardActionVariant.Quiet else BoardActionVariant.Primary,
                 )
                 if (confirmingSwitch) {
                     BoardNotice(

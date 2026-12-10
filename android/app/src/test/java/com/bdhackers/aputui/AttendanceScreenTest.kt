@@ -24,6 +24,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.attendance.AttendanceRecord
@@ -357,6 +358,87 @@ class AttendanceScreenTest {
 
         composeRule.onNodeWithText("Attendance marked").assertIsNotDisplayed()
         composeRule.onNodeWithText("Attendance marked for this class.").assertIsDisplayed()
+    }
+
+    @Test
+    fun semesterSectionsAreIndexedInOrder() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AttendanceScreen(
+                    state = loadedState,
+                    onSignIn = {},
+                    onToggleMock = {},
+                    onSignOut = {},
+                    onOtpChange = {},
+                    onSign = {},
+                    onRefresh = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("01").assertIsDisplayed()
+        composeRule.onNodeWithText("02").assertIsDisplayed()
+        composeRule.onNodeWithText("Semester 1").assertIsDisplayed()
+        composeRule.onNodeWithText("Semester 2").assertIsDisplayed()
+    }
+
+    @Test
+    fun subjectNameIsSemiboldAndStatsAreMuted() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AttendanceScreen(
+                    state = loadedState,
+                    onSignIn = {},
+                    onToggleMock = {},
+                    onSignOut = {},
+                    onOtpChange = {},
+                    onSign = {},
+                    onRefresh = {},
+                )
+            }
+        }
+
+        fun layout(label: String): TextLayoutResult {
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(label)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return layouts.first()
+        }
+
+        val name = layout("Synthetic attendance subject")
+        val stats = layout("8/10 classes · 80.0%")
+        assertEquals(FontWeight.SemiBold, name.layoutInput.style.fontWeight)
+        assertNotEquals("stats line should not carry the subject emphasis", FontWeight.SemiBold, stats.layoutInput.style.fontWeight)
+        assertNotEquals(
+            "stats line should be muted, not ink like the subject name",
+            name.layoutInput.style.color,
+            stats.layoutInput.style.color,
+        )
+    }
+
+    @Test
+    fun signedInNoDataEmptyOffersRefreshThatCallsOnRefresh() {
+        var refreshes = 0
+        composeRule.setContent {
+            ApuCompanionTheme {
+                AttendanceScreen(
+                    state = AttendanceUiState(signedIn = true, summary = null, loading = false),
+                    onSignIn = {},
+                    onToggleMock = {},
+                    onSignOut = {},
+                    onOtpChange = {},
+                    onSign = {},
+                    onRefresh = { refreshes += 1 },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("No attendance data yet. Refresh to load.").assertIsDisplayed()
+        composeRule.onNode(hasClickAction() and hasText("Refresh"))
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Refresh").performClick()
+        assertEquals(1, refreshes)
     }
 
     @Test

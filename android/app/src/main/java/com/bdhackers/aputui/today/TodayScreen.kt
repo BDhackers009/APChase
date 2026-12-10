@@ -184,11 +184,15 @@ fun TodayScreen(
                         freshness = state.timetableFreshness,
                     )
                 }
-                TodayClassesBlock(
-                    classes = state.todayClasses,
-                    freshness = state.timetableFreshness,
-                    now = currentNow,
-                )
+                val nextPhase = state.nextClass?.let { nextClass ->
+                    classPhase(currentNow, parseTimestamp(nextClass.start), parseTimestamp(nextClass.end))
+                }
+                if (!(breakBanner == BreakBanner.Today && nextPhase == ClassPhase.NoMoreToday)) {
+                    TodayClassesBlock(
+                        classes = state.todayClasses,
+                        now = currentNow,
+                    )
+                }
                 ShuttleHomeBlock(
                     shuttle = shuttle,
                     onSelectShuttleStop = onSelectShuttleStop,
@@ -277,7 +281,7 @@ private fun NextClassBlock(
     }
     BoardRow(leading = "Room", value = nextClass.room, mono = true)
     if (nextClass.lecturer.isNotBlank()) {
-        BoardRow(leading = "Lecturer", value = nextClass.lecturer)
+        BoardRow(leading = "Lecturer", value = nextClass.lecturer, valueStyle = BoardBody)
     }
     BoardRow(leading = "Time", value = classSchedule(start, end), mono = true)
 }
@@ -285,13 +289,11 @@ private fun NextClassBlock(
 @Composable
 private fun TodayClassesBlock(
     classes: List<ClassEvent>,
-    freshness: TodayFreshness,
     now: OffsetDateTime,
 ) {
     BoardSection(
         index = "02",
         title = "Today's classes",
-        trailing = freshness.ageSeconds.freshnessLabel(),
     )
     if (classes.isEmpty()) {
         BoardEmpty("No classes left today.")
@@ -308,7 +310,7 @@ private fun TodayClassesBlock(
                 Text(
                     text = classSchedule(start, end),
                     style = BoardMono,
-                    color = boardPalette().signal,
+                    color = boardPalette().ink,
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = classEvent.module, style = BoardValue, color = boardPalette().ink)

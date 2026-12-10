@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -102,6 +103,7 @@ fun AttendanceScreen(
             BoardAction(
                 label = "Sign in with APU",
                 onClick = onSignIn,
+                modifier = Modifier.fillMaxWidth(),
                 variant = BoardActionVariant.Primary,
             )
             return@BoardScreen
@@ -205,7 +207,11 @@ fun AttendanceScreen(
         }
 
         state.summary?.let { SummaryContent(it) }
-            ?: BoardEmpty("No attendance data yet. Refresh to load.")
+            ?: BoardEmpty(
+                message = "No attendance data yet. Refresh to load.",
+                actionLabel = "Refresh",
+                onAction = onRefresh,
+            )
     }
     }
 }
@@ -220,8 +226,9 @@ private fun SummaryContent(summary: AttendanceSummary) {
         Text(text = percentExactLabel(summary.overallPercent), style = BoardDisplay, color = palette.signal)
         Text(text = "Overall attendance", style = BoardLabel, color = palette.muted)
     }
-    summary.semesters.forEach { semester ->
+    summary.semesters.forEachIndexed { index, semester ->
         BoardSection(
+            index = (index + 1).toString().padStart(2, '0'),
             title = "Semester " + semester.semester,
             trailing = percentExactLabel(semester.percent),
         )
@@ -244,12 +251,12 @@ private fun SummarySubjectRow(subject: SubjectSummary) {
             .padding(vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(text = subject.displayName(), style = BoardBody, color = palette.ink)
+        Text(text = subject.displayName(), style = BoardBody.copy(fontWeight = FontWeight.SemiBold), color = palette.ink)
         Text(
             text = (subject.totalClasses - subject.absent).toString() + "/" +
                 subject.totalClasses.toString() + " classes · " + percentLabel(subject.percent),
             style = BoardBody,
-            color = palette.ink,
+            color = palette.muted,
         )
     }
     BoardRule()
