@@ -60,6 +60,7 @@ fun shuttleApplicableFrom(outcome: ShuttleOutcome): LocalDate? = when (outcome) 
 fun parseShuttleSchedule(json: String): ShuttleScheduleSet? {
     val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
     val applicableFrom = parseSetDate(root.optString("applicable_from", "")) ?: return null
+    if (!root.has("applicable_to")) return null
     // org.json renders JSONObject.NULL as the string "null"; check isNull first.
     val applicableTo = if (root.isNull("applicable_to")) {
         null

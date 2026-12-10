@@ -598,12 +598,13 @@ class TodayViewModelTest {
     @Test
     fun resetHidesShuttleState() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val stopStore = FakeShuttleStopStore("LRT - Bukit Jalil")
         val viewModel = TodayViewModel(
             FakeTodayRepository(),
             fixedClock,
             StandardTestDispatcher(testScheduler),
             shuttleSource = FakeShuttleSource(shuttleSet()),
-            shuttleStopStore = FakeShuttleStopStore("LRT - Bukit Jalil"),
+            shuttleStopStore = stopStore,
         )
         advanceUntilIdle()
         assertTrue(viewModel.shuttleState.value.outcome is ShuttleOutcome.Next)
@@ -612,6 +613,7 @@ class TodayViewModelTest {
 
         assertEquals(ShuttleOutcome.Hidden, viewModel.shuttleState.value.outcome)
         assertEquals(emptyList<String>(), viewModel.shuttleState.value.pickerStops)
+        assertEquals("LRT - Bukit Jalil", stopStore.stop)
     }
 }
 

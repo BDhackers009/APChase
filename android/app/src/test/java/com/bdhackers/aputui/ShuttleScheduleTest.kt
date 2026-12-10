@@ -492,6 +492,13 @@ class ShuttleScheduleTest {
             """"trips":[${trips.joinToString(",")}]}"""
     }
 
+    @Test
+    fun missingApplicableToKeyFailsClosed() {
+        val json = setJson(trips = listOf(tripJson("mon-fri", "2026-12-10T17:30:00+08:00", "APU", LRT)))
+            .replace("\"applicable_to\":null,", "")
+        assertNull(parseShuttleSchedule(json))
+    }
+
     private companion object {
         const val LRT = "LRT - Bukit Jalil"
         val FROM: LocalDate = LocalDate.of(2026, 12, 1)
