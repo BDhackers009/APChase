@@ -6,10 +6,8 @@ import kotlinx.coroutines.CancellationException
 /** The stored credentials were rejected upstream, so the student has to sign in again. */
 class SessionExpiredException : Exception("Session expired")
 
-private val UNAUTHORIZED = Regex("^HTTP (401|403)$")
-
 fun isSessionExpired(failure: Throwable): Boolean =
-    UNAUTHORIZED.matches(failure.message?.trim().orEmpty())
+    failure is HttpStatusException && (failure.status == 401 || failure.status == 403)
 
 private val AUTH_FAILURE_PHRASES = listOf("unauthorized", "invalid token", "session expired")
 

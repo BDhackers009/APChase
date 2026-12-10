@@ -1,5 +1,6 @@
 package com.bdhackers.aputui
 
+import com.bdhackers.aputui.auth.HttpStatusException
 import com.bdhackers.aputui.auth.HttpTransport
 import com.bdhackers.aputui.schedule.ShuttleRepository
 import java.time.LocalDate
@@ -120,7 +121,7 @@ private class FakeShuttleTransport(
         this.url = url
         this.headers = headers
         if (cancel) throw CancellationException("cancelled")
-        if (fail) throw IllegalStateException("HTTP 500")
+        if (fail) throw HttpStatusException(500)
         return body
     }
 

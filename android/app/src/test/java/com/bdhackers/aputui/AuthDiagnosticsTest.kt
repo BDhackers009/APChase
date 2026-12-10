@@ -4,6 +4,7 @@ import com.bdhackers.aputui.auth.AuthApi
 import com.bdhackers.aputui.auth.AuthException
 import com.bdhackers.aputui.auth.AuthSession
 import com.bdhackers.aputui.auth.AuthStep
+import com.bdhackers.aputui.auth.HttpStatusException
 import com.bdhackers.aputui.auth.HttpTransport
 import com.bdhackers.aputui.auth.authFailureText
 import com.bdhackers.aputui.auth.SessionExpiredException
@@ -20,7 +21,7 @@ import org.junit.Test
 class AuthDiagnosticsTest {
     @Test
     fun tokenExchangeFailureNamesTheStepAndStatusCode() = runTest {
-        val transport = ScriptedTransport(post = { throw IllegalStateException("HTTP 401") })
+        val transport = ScriptedTransport(post = { throw HttpStatusException(401) })
 
         val failure = runCatching {
             AuthApi(transport, AuthSession()).exchangeCode("code-one")
@@ -40,7 +41,7 @@ class AuthDiagnosticsTest {
     @Test
     fun apiKeyFailureNamesTheApiKeyStep() = runTest {
         val transport = ScriptedTransport(
-            get = { throw IllegalStateException("HTTP 500") },
+            get = { throw HttpStatusException(500) },
             post = { "{\"token\":\"token-test\",\"user_id\":\"user-test\"}" },
         )
 
@@ -92,19 +93,26 @@ class AuthDiagnosticsTest {
 
     @Test
     fun onlyHttpStatusesAndClassNamesSurviveAsDetail() {
-        assertEquals("HTTP 403", safeFailureDetail(IllegalStateException("HTTP 403")))
+        assertEquals("HTTP 403", safeFailureDetail(HttpStatusException(403)))
         assertEquals("IllegalStateException", safeFailureDetail(IllegalStateException("token-test")))
         assertEquals("IllegalStateException", safeFailureDetail(IllegalStateException("   ")))
+        // A message that merely looks like a status is not a typed status.
+        assertEquals("IllegalStateException", safeFailureDetail(IllegalStateException("HTTP 403")))
     }
 
     @Test
     fun unauthorizedTransportFailuresBecomeSessionExpiry() {
-        assertTrue(isSessionExpired(IllegalStateException("HTTP 401")))
-        assertTrue(isSessionExpired(IllegalStateException("HTTP 403")))
-        assertFalse(isSessionExpired(IllegalStateException("HTTP 500")))
+        assertTrue(isSessionExpired(HttpStatusException(401)))
+        assertTrue(isSessionExpired(HttpStatusException(403)))
+        assertFalse(isSessionExpired(HttpStatusException(500)))
 
-        assertTrue(wrapTransportFailure(IllegalStateException("HTTP 401")) is SessionExpiredException)
-        assertFalse(wrapTransportFailure(IllegalStateException("HTTP 500")) is SessionExpiredException)
+        assertTrue(wrapTransportFailure(HttpStatusException(401)) is SessionExpiredException)
+        assertTrue(wrapTransportFailure(HttpStatusException(403)) is SessionExpiredException)
+        assertFalse(wrapTransportFailure(HttpStatusException(500)) is SessionExpiredException)
+
+        // Message lookalikes must not trigger expiry: only the typed status counts.
+        assertFalse(isSessionExpired(IllegalStateException("HTTP 401")))
+        assertFalse(wrapTransportFailure(IllegalStateException("HTTP 401")) is SessionExpiredException)
     }
 
 }

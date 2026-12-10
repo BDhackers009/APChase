@@ -1,6 +1,7 @@
 package com.bdhackers.aputui
 
 import com.bdhackers.aputui.auth.AuthSession
+import com.bdhackers.aputui.auth.HttpStatusException
 import com.bdhackers.aputui.auth.HttpTransport
 import com.bdhackers.aputui.auth.SessionExpiredException
 import com.bdhackers.aputui.attendance.SignRepository
@@ -126,8 +127,8 @@ private class SignFakeTransport(
         this.body = body
         this.headers = headers
         if (cancel) throw CancellationException("cancelled")
-        failStatus?.let { throw IllegalStateException("HTTP " + it) }
-        if (fail) throw IllegalStateException("HTTP 500")
+        failStatus?.let { throw HttpStatusException(it) }
+        if (fail) throw HttpStatusException(500)
         return postResult
     }
 }

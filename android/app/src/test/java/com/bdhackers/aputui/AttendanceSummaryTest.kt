@@ -4,6 +4,7 @@ import com.bdhackers.aputui.attendance.AttendanceRepository
 import com.bdhackers.aputui.attendance.buildSummary
 import com.bdhackers.aputui.attendance.parseAttendance
 import com.bdhackers.aputui.auth.AuthSession
+import com.bdhackers.aputui.auth.HttpStatusException
 import com.bdhackers.aputui.auth.HttpTransport
 import com.bdhackers.aputui.auth.SessionExpiredException
 import kotlinx.coroutines.CompletableDeferred
@@ -49,7 +50,7 @@ class AttendanceSummaryTest {
     fun unauthorizedSummaryRefreshIsReportedAsASessionExpiry() = runTest {
         val transport = object : HttpTransport {
             override suspend fun get(url: String, headers: Map<String, String>): String =
-                throw IllegalStateException("HTTP 403")
+                throw HttpStatusException(403)
 
             override suspend fun post(
                 url: String,
