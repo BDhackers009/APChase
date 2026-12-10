@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.attendance.LowestAttendanceStrip
 import com.bdhackers.aputui.banner.NO_CLASSES_TODAY
 import com.bdhackers.aputui.banner.NO_CLASSES_TODAY_DETAIL
+import com.bdhackers.aputui.schedule.ShuttleOutcome
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.ExamEvent
 import com.bdhackers.aputui.exams.EXAM_ARRIVE
@@ -26,6 +27,7 @@ import com.bdhackers.aputui.exams.EXAM_BRING_ITEMS
 import com.bdhackers.aputui.exams.EXAM_DAY_TITLE
 import com.bdhackers.aputui.today.TodayFreshness
 import com.bdhackers.aputui.today.TodayScreen
+import com.bdhackers.aputui.today.ShuttleHomeUiState
 import com.bdhackers.aputui.today.TodayUiState
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
 import java.time.Clock
@@ -33,6 +35,8 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.LocalDate
+import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -503,6 +507,227 @@ class TodayScreenTest {
         composeRule.onAllNodesWithText("04").assertCountEquals(0)
         composeRule.onAllNodesWithText("Lowest attendance").assertCountEquals(0)
     }
+
+    @Test
+    fun shuttleNextShowsTimeDetailAttributionAndChangeStopBetween02And03() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState,
+                    onRefresh = {},
+                    shuttle = shuttleNext,
+                    clock = fixedClock(now),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Shuttle home").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("17:30 to LRT - Bukit Jalil").assertIsDisplayed()
+        composeRule.onNodeWithText("After your last class at 17:00").assertIsDisplayed()
+        composeRule.onNodeWithText(SHUTTLE_ATTRIBUTION).assertIsDisplayed()
+        composeRule.onNodeWithText("Change stop").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Choose stop").assertCountEquals(0)
+
+        // Unnumbered, strictly between 02 Today's classes and 03 Next exam.
+        val classesTop = composeRule.onNodeWithText("Today's classes").fetchSemanticsNode().boundsInRoot.top
+        val shuttleTop = composeRule.onNodeWithText("Shuttle home").fetchSemanticsNode().boundsInRoot.top
+        val examTop = composeRule.onNodeWithText("Next exam").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("shuttle must render below 02", shuttleTop > classesTop)
+        assertTrue("shuttle must render above 03", shuttleTop < examTop)
+        composeRule.onNodeWithText("01").assertExists()
+        composeRule.onNodeWithText("02").assertExists()
+        composeRule.onNodeWithText("03").assertExists()
+    }
+
+    @Test
+    fun shuttleNoShuttleAfterShowsBoardEmptyCopyWithAttribution() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState,
+                    onRefresh = {},
+                    shuttle = ShuttleHomeUiState(
+                        outcome = ShuttleOutcome.NoShuttleAfterLast(
+                            destination = "LRT - Bukit Jalil",
+                            lastClassEnd = LocalTime.of(20, 0),
+                            applicableFrom = LocalDate.of(2026, 12, 1),
+                        ),
+                        pickerStops = shuttleNext.pickerStops,
+                        savedStop = "LRT - Bukit Jalil",
+                    ),
+                    clock = fixedClock(now),
+                )
+            }
+        }
+        composeRule.onNodeWithText(
+            "No shuttle to LRT - Bukit Jalil after your last class today.",
+        ).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(SHUTTLE_ATTRIBUTION).assertIsDisplayed()
+        composeRule.onNodeWithText("Change stop").assertIsDisplayed()
+    }
+
+    @Test
+    fun shuttleNotServedShowsBoardEmptyCopyWithAttribution() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState,
+                    onRefresh = {},
+                    shuttle = ShuttleHomeUiState(
+                        outcome = ShuttleOutcome.StopNotServed(
+                            destination = "Vanished Stop",
+                            applicableFrom = LocalDate.of(2026, 12, 1),
+                        ),
+                        pickerStops = shuttleNext.pickerStops,
+                        savedStop = "Vanished Stop",
+                    ),
+                    clock = fixedClock(now),
+                )
+            }
+        }
+        composeRule.onNodeWithText(
+            "No shuttle service to Vanished Stop in the current schedule.",
+        ).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(SHUTTLE_ATTRIBUTION).assertIsDisplayed()
+    }
+
+    @Test
+    fun shuttleNoStopShowsChooseBodyAndActionWithoutChangeFooter() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState,
+                    onRefresh = {},
+                    shuttle = shuttleNoStop,
+                    clock = fixedClock(now),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Shuttle home").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Choose your stop to see the next shuttle home.").assertIsDisplayed()
+        composeRule.onNodeWithText("Choose stop").assertIsDisplayed()
+        composeRule.onNodeWithText(SHUTTLE_ATTRIBUTION).assertIsDisplayed()
+        composeRule.onAllNodesWithText("Change stop").assertCountEquals(0)
+    }
+
+    @Test
+    fun shuttleHiddenDefaultParameterEmitsNothing() {
+        // Default parameter: exactly the pre-slice rendering (signed-out parity lock).
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = populatedState, onRefresh = {}, clock = fixedClock(now))
+            }
+        }
+        composeRule.onAllNodesWithText("Shuttle home").assertCountEquals(0)
+    }
+
+    @Test
+    fun shuttleHiddenOutcomeEmitsNothingOnStaleState() {
+        // Hidden outcome stays hidden even on a stale Today state; gates are the
+        // ViewModel's job (Task 2), the screen only ever renders Visible outcomes.
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState.copy(offline = true, stale = true, error = "x"),
+                    onRefresh = {},
+                    shuttle = ShuttleHomeUiState(),
+                    clock = fixedClock(now),
+                )
+            }
+        }
+        composeRule.onAllNodesWithText("Shuttle home").assertCountEquals(0)
+        composeRule.onAllNodesWithText(SHUTTLE_ATTRIBUTION).assertCountEquals(0)
+    }
+
+    @Test
+    fun shuttlePickerListsDerivedStopsAndSavingDismisses() {
+        var picked: String? = null
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState,
+                    onRefresh = {},
+                    shuttle = shuttleNoStop,
+                    clock = fixedClock(now),
+                    onSelectShuttleStop = { picked = it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Choose stop").performClick()
+        composeRule.onNodeWithText("LRT - Bukit Jalil").assertIsDisplayed()
+        composeRule.onNodeWithText("Test Residence").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Test Residence").performClick()
+
+        assertEquals("Test Residence", picked)
+        // Dialog closed; the no-stop card itself never renders stop names.
+        composeRule.onAllNodesWithText("Test Residence").assertCountEquals(0)
+    }
+
+    @Test
+    fun shuttleChangeStopAlsoOpensPicker() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState,
+                    onRefresh = {},
+                    shuttle = shuttleNext,
+                    clock = fixedClock(now),
+                    onSelectShuttleStop = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Change stop").performScrollTo().performClick()
+        composeRule.onNodeWithText("Test Residence").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onAllNodesWithText("Test Residence").assertCountEquals(0)
+    }
+
+    @Test
+    fun shuttleShowsWhileLowestStripAbsent() {
+        // Public tier: shuttle depends on timetable state only, never sign-in state.
+        // (lowestAttendance defaults to null here, as signed-out Today renders.)
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = populatedState,
+                    onRefresh = {},
+                    shuttle = shuttleNext,
+                    clock = fixedClock(now),
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Shuttle home").performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Lowest attendance").assertCountEquals(0)
+    }
+
+    @Test
+    fun shuttleStaysReadableAtTwoHundredPercentFont() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    TodayScreen(
+                        state = populatedState,
+                        onRefresh = {},
+                        shuttle = shuttleNext,
+                        clock = fixedClock(now),
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Shuttle home").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("17:30 to LRT - Bukit Jalil").assertIsDisplayed()
+        composeRule.onNodeWithText("After your last class at 17:00").assertIsDisplayed()
+        composeRule.onNodeWithText(SHUTTLE_ATTRIBUTION).assertIsDisplayed()
+    }
 }
 
 private val nextClass = ClassEvent(
@@ -557,6 +782,27 @@ private val lowestStrip = LowestAttendanceStrip(
     totalClasses = 4,
     absent = 1,
     exactPercent = 75.0,
+)
+
+private const val SHUTTLE_ATTRIBUTION =
+    "Schedule effective 1 December 2026 · APU Campus Connect. Times are estimated " +
+        "and buses can depart when full."
+
+private val shuttleNext = ShuttleHomeUiState(
+    outcome = ShuttleOutcome.Next(
+        time = LocalTime.of(17, 30),
+        destination = "LRT - Bukit Jalil",
+        lastClassEnd = LocalTime.of(17, 0),
+        applicableFrom = LocalDate.of(2026, 12, 1),
+    ),
+    pickerStops = listOf("LRT - Bukit Jalil", "Test Residence"),
+    savedStop = "LRT - Bukit Jalil",
+)
+
+private val shuttleNoStop = ShuttleHomeUiState(
+    outcome = ShuttleOutcome.NoStopChosen(LocalDate.of(2026, 12, 1)),
+    pickerStops = listOf("LRT - Bukit Jalil", "Test Residence"),
+    savedStop = null,
 )
 
 private fun fixedClock(value: OffsetDateTime): Clock =

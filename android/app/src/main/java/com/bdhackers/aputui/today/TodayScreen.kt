@@ -1,13 +1,18 @@
 package com.bdhackers.aputui.today
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -19,6 +24,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -35,6 +42,10 @@ import com.bdhackers.aputui.banner.todayBreakBanner
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.ExamEvent
 import com.bdhackers.aputui.exams.ExamChecklistCard
+import com.bdhackers.aputui.schedule.ShuttleOutcome
+import com.bdhackers.aputui.schedule.shuttleApplicableFrom
+import com.bdhackers.aputui.ui.theme.BoardAction
+import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardBody
 import com.bdhackers.aputui.ui.theme.BoardDisplay
 import com.bdhackers.aputui.ui.theme.BoardEmpty
@@ -46,6 +57,7 @@ import com.bdhackers.aputui.ui.theme.BoardPill
 import com.bdhackers.aputui.ui.theme.BoardProgress
 import com.bdhackers.aputui.ui.theme.BoardRow
 import com.bdhackers.aputui.ui.theme.BoardRule
+import com.bdhackers.aputui.ui.theme.BoardTitle
 import com.bdhackers.aputui.ui.theme.BoardScreen
 import com.bdhackers.aputui.ui.theme.BoardSection
 import com.bdhackers.aputui.ui.theme.BoardTone
@@ -66,6 +78,7 @@ private val HeaderDateFormat = DateTimeFormatter.ofPattern("EEE d MMM", Locale.E
 private val ShortDateFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private val ClassDateFormat = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
 private val TimeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
+private val ShuttleDateFormat = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
 
 private enum class ClassPhase { InProgress, NextToday, NoMoreToday, Finished }
 
@@ -93,6 +106,8 @@ fun TodayScreen(
     onRefresh: () -> Unit,
     onHardRefresh: (() -> Unit)? = null,
     lowestAttendance: LowestAttendanceStrip? = null,
+    shuttle: ShuttleHomeUiState = ShuttleHomeUiState(),
+    onSelectShuttleStop: ((String) -> Unit)? = null,
     clock: Clock = SystemClock,
     tickIntervalMs: Long = 30_000L,
 ) {
@@ -172,6 +187,10 @@ fun TodayScreen(
                     classes = state.todayClasses,
                     freshness = state.timetableFreshness,
                     now = currentNow,
+                )
+                ShuttleHomeBlock(
+                    shuttle = shuttle,
+                    onSelectShuttleStop = onSelectShuttleStop,
                 )
                 ExamBlock(
                     exam = state.nextExam,
@@ -313,6 +332,115 @@ private fun TodayClassesBlock(
                 }
             }
             BoardRule()
+        }
+    }
+}
+
+@Composable
+private fun ShuttleHomeBlock(
+    shuttle: ShuttleHomeUiState,
+    onSelectShuttleStop: ((String) -> Unit)?,
+) {
+    val outcome = shuttle.outcome
+    if (outcome is ShuttleOutcome.Hidden) return
+    var pickerOpen by remember { mutableStateOf(false) }
+    val onPick: (String) -> Unit = { stop ->
+        onSelectShuttleStop?.invoke(stop)
+        pickerOpen = false
+    }
+
+    BoardSection(title = "Shuttle home")
+    when (outcome) {
+        is ShuttleOutcome.Next -> {
+            Text(
+                text = outcome.time.format(TimeFormat) + " to " + outcome.destination,
+                style = BoardValue,
+                color = boardPalette().ink,
+            )
+            Text(
+                text = "After your last class at " + outcome.lastClassEnd.format(TimeFormat),
+                style = BoardBody,
+                color = boardPalette().muted,
+            )
+        }
+        is ShuttleOutcome.NoShuttleAfterLast -> BoardEmpty(
+            "No shuttle to " + outcome.destination + " after your last class today.",
+        )
+        is ShuttleOutcome.StopNotServed -> BoardEmpty(
+            "No shuttle service to " + outcome.destination + " in the current schedule.",
+        )
+        is ShuttleOutcome.NoStopChosen -> Text(
+            text = "Choose your stop to see the next shuttle home.",
+            style = BoardBody,
+            color = boardPalette().muted,
+        )
+        is ShuttleOutcome.Hidden -> Unit
+    }
+    shuttleApplicableFrom(outcome)?.let { effective ->
+        Text(
+            text = "Schedule effective " + effective.format(ShuttleDateFormat) +
+                " · APU Campus Connect. Times are estimated and buses can depart when full.",
+            style = BoardLabel,
+            color = boardPalette().muted,
+        )
+    }
+    if (outcome is ShuttleOutcome.NoStopChosen) {
+        BoardAction(label = "Choose stop", onClick = { pickerOpen = true })
+    } else {
+        BoardAction(label = "Change stop", onClick = { pickerOpen = true })
+    }
+    if (pickerOpen) {
+        ShuttleStopDialog(
+            stops = shuttle.pickerStops,
+            onDismiss = { pickerOpen = false },
+            onPick = onPick,
+        )
+    }
+}
+
+@Composable
+private fun ShuttleStopDialog(
+    stops: List<String>,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    val palette = boardPalette()
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(4.dp))
+                .background(palette.paper)
+                .padding(20.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(palette.signal),
+            ) {}
+            Text(text = "Choose stop", style = BoardTitle, color = palette.ink)
+            if (stops.isEmpty()) {
+                BoardEmpty("No stops available.")
+            } else {
+                stops.forEach { stop ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(stop) }
+                            .semantics { contentDescription = "Shuttle stop " + stop },
+                    ) {
+                        BoardRow(leading = "Stop", value = stop)
+                    }
+                }
+            }
+            BoardAction(
+                label = "Cancel",
+                onClick = onDismiss,
+                variant = BoardActionVariant.Quiet,
+            )
         }
     }
 }

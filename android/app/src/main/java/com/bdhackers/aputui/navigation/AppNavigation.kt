@@ -181,6 +181,7 @@ fun AppNavigation(
             }
             composable(Route.Today) {
                 val todayState by todayViewModel.state.collectAsStateWithLifecycle()
+                val shuttleState by todayViewModel.shuttleState.collectAsStateWithLifecycle()
                 val attendanceState by attendanceViewModel.state.collectAsStateWithLifecycle()
                 val lowestAttendance = remember(attendanceState.signedIn, attendanceState.summary) {
                     if (attendanceState.signedIn) {
@@ -194,6 +195,8 @@ fun AppNavigation(
                     onRefresh = todayViewModel::refresh,
                     onHardRefresh = todayViewModel::hardRefresh,
                     lowestAttendance = lowestAttendance,
+                    shuttle = shuttleState,
+                    onSelectShuttleStop = todayViewModel::selectShuttleStop,
                 )
             }
             composable(Route.Timetable) {
