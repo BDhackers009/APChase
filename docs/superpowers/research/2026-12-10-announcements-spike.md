@@ -389,3 +389,31 @@ inventing copy.
   shell; `/apspace/student` → 200/100 items; `/dingdong/client/login`
   (header `version: v2`) → 401 `{msg}`; `/dingdong/client/categories`
   (header `version: v2`) → 200, 19 category names.
+
+## 11. Authenticated probe results (2026-12-10) — NO-GO
+
+User-supervised probe on Tab A (APSpace web in the tablet browser, user
+signed in themselves; agent drove navigation/readback only — no titles or bodies are recorded here, counts and Y/N tokens only).
+
+- **P1 relevance: FAIL.** This week (APSpace current-week filter, default
+  selected types incl. Announcements, read+unread): **0 items**. Last 30 days
+  (Announcements): 6 unread + 1 read = 7 total. Most recent 5 Announcements
+  items by topic: 3 campus IT maintenance/security notices, 1 event
+  venue-change notice, 1 campus-wide online-lectures notice (date+start-time
+  rule in free text). Per-item token presence (title, plus body for the two
+  opened items): module code 0/5, intake code 0/5, class room 0/5, lecturer
+  0/5. Venue/online items class-identifiable by token match: **0/2**. Items
+  are not sent only to affected students (event audience / all students).
+- **P4 read round-trip: PASS.** Opening two unread items dropped the
+  dashboard unread badge 42 -> 40; read state is server-side per user.
+- **P5 redundancy: N/A.** No class venue change was sampled (the venue item
+  concerns a campus event, not a timetable class).
+- **P2/P3: not run.** Unnecessary once P1 fails; no debug probe was built
+  and no token-acceptance claim is made.
+
+**Decision: NO-GO.** §6 trigger 1 fires (sampled Announcements are
+campus-wide; none reliably contains the student's own module/intake/room/
+lecturer tokens). A Today banner built on this feed would surface IT/event
+noise in most weeks — the APSpace bloat pattern this app exists to avoid.
+Revisit only if a server-side filtered/structured endpoint appears.
+
