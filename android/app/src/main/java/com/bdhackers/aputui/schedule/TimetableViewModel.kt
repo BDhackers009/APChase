@@ -168,7 +168,7 @@ class TimetableViewModel(
         if (!isSelectableRoom(room)) return
         val current = _state.value
         val tappedDay = weekday.trim().uppercase(Locale.ENGLISH)
-        val day = if (current.selectedDay != ALL_DAYS) {
+        val day = if (current.selectedDay != ALL_DAYS && current.viewMode == TimetableViewMode.Day) {
             current.selectedDay
         } else {
             tappedDay.ifBlank { ALL_DAYS }

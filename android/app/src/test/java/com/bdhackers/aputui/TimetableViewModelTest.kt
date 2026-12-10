@@ -644,6 +644,26 @@ class TimetableViewModelTest {
         assertNull(viewModel.state.value.room)
         assertEquals(TimetableViewMode.Week, viewModel.state.value.viewMode)
     }
+
+    @Test
+    fun openingARoomInWeekModeUsesTheTappedWeekdayNotTheStaleSelectedDay() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TimetableViewModel(
+            FakeTimetableRepository(),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+
+        viewModel.selectDay("WED")
+        viewModel.setViewMode(TimetableViewMode.Week)
+        viewModel.openRoom("TEST-ROOM", "MON")
+        advanceUntilIdle()
+
+        assertEquals("TEST-ROOM", viewModel.state.value.room)
+        assertEquals("MON", viewModel.state.value.selectedDay)
+        assertEquals(TimetableViewMode.Week, viewModel.state.value.viewMode)
+    }
 }
 
 private val testConfig = EngineConfig(

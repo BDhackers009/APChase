@@ -327,7 +327,8 @@ private fun RoomFreeRow(row: RoomRow.Free) {
 }
 
 private fun classKey(klass: TimetableClass): String =
-    listOf(klass.weekday, klass.date, klass.time, klass.module, klass.room).joinToString("|")
+    listOf(klass.date, klass.time, klass.module, klass.room, klass.loc, klass.lecturer, klass.weekday)
+        .joinToString("|")
 
 private fun weekLabel(week: String): String =
     runCatching { LocalDate.parse(week).format(WeekLabelFormat) }.getOrDefault(week)

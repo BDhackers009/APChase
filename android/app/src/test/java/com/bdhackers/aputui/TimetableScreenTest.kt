@@ -542,6 +542,25 @@ class TimetableScreenTest {
     }
 
     @Test
+    fun weekModeShowsRowsDifferingOnlyByLecturerAndLocation() {
+        val twin = mondayClass.copy(loc = "OTHER-CAMPUS", lecturer = "Another lecturer")
+        render(
+            populatedState.copy(
+                viewMode = TimetableViewMode.Week,
+                classes = listOf(mondayClass, twin),
+            ),
+        )
+
+        composeRule.onAllNodesWithText("TEST101").assertCountEquals(2)
+        composeRule
+            .onNodeWithText("TEST-CAMPUS · Lecturer Synthetic lecturer")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithText("OTHER-CAMPUS · Lecturer Another lecturer")
+            .assertIsDisplayed()
+    }
+
+    @Test
     fun roomModeHidesTheDayWeekToggleEvenInWeekMode() {
         render(roomModeState.copy(viewMode = TimetableViewMode.Week))
 
