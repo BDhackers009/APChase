@@ -259,8 +259,10 @@ private fun RoomClassRow(row: RoomRow.Class) {
         leadingOnTop = stacked,
         value = row.module,
         trailing = listOfNotNull(
-            row.intake.takeIf { it.isNotBlank() }?.let { "Intake $it" },
-            row.lecturer?.let { "Lecturer $it" },
+            row.intakes.takeIf { it.isNotEmpty() }?.let { "Intakes " + it.joinToString(", ") },
+            row.lecturers.takeIf { it.isNotEmpty() }?.let {
+                (if (it.size == 1) "Lecturer " else "Lecturers ") + it.joinToString(", ")
+            },
         ).joinToString(separator = " · ").ifBlank { null },
     )
 }

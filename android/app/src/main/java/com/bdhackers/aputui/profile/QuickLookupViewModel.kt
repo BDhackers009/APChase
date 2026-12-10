@@ -10,6 +10,7 @@ import com.bdhackers.aputui.engine.CampusClass
 import com.bdhackers.aputui.engine.Exam
 import com.bdhackers.aputui.engine.TimetableClass
 import com.bdhackers.aputui.schedule.ALL_DAYS
+import com.bdhackers.aputui.schedule.distinctClasses
 import java.time.Clock
 import java.time.LocalDate
 import java.time.LocalTime
@@ -261,7 +262,7 @@ class QuickLookupViewModel(
         _state.update { current ->
             current.copy(
                 loadingData = false,
-                classes = timetableClasses.orEmpty(),
+                classes = timetableClasses.orEmpty().distinctClasses(),
                 upcomingExams = groups.upcoming,
                 pastExams = groups.past,
                 unknownExams = groups.unknown,

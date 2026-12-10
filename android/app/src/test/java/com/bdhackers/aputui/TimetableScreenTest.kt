@@ -256,7 +256,7 @@ class TimetableScreenTest {
 
         composeRule.onNodeWithText("Module TEST101").assertIsDisplayed()
         composeRule
-            .onAllNodesWithText("Intake INTAKE-TEST", substring = true)
+            .onAllNodesWithText("Intakes INTAKE-TEST", substring = true)
             .onFirst()
             .assertIsDisplayed()
         composeRule
@@ -400,7 +400,7 @@ class TimetableScreenTest {
         composeRule.onAllNodesWithText("Mon").onFirst().assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("Module TEST101").assertIsDisplayed()
         composeRule
-            .onAllNodesWithText("Intake INTAKE-TEST", substring = true)
+            .onAllNodesWithText("Intakes INTAKE-TEST", substring = true)
             .onFirst()
             .assertIsDisplayed()
         composeRule

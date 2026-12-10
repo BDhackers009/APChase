@@ -1,6 +1,8 @@
 package com.bdhackers.aputui
 
 import com.bdhackers.aputui.engine.CampusClass
+import com.bdhackers.aputui.engine.TimetableClass
+import com.bdhackers.aputui.schedule.distinctClasses
 import com.bdhackers.aputui.schedule.RoomRow
 import com.bdhackers.aputui.schedule.isSelectableRoom
 import com.bdhackers.aputui.schedule.roomClasses
@@ -47,9 +49,9 @@ class RoomScheduleTest {
         assertEquals(
             listOf(
                 "free|420-540",
-                "class|540-600|Module TEST101|INTAKE-TEST|Synthetic lecturer",
+                "class|540-600|Module TEST101",
                 "free|600-660",
-                "class|660-720|Module TEST102|INTAKE-TEST|Synthetic lecturer",
+                "class|660-720|Module TEST102",
                 "free|720-1290",
             ),
             rows.map { it.key },
@@ -185,17 +187,36 @@ class RoomScheduleTest {
     }
 
     @Test
-    fun differentIntakesOrLecturersKeepSeparateRows() {
+    fun sameClassForDifferentIntakesMergesIntoOneRow() {
         val all = listOf(
             campusClass(intake = "INTAKE-A", lecturer = "Lecturer A"),
-            campusClass(intake = "INTAKE-B", lecturer = "Lecturer B"),
+            campusClass(intake = "INTAKE-B", lecturer = "Lecturer A"),
+            campusClass(intake = "INTAKE-C", lecturer = "Lecturer A"),
         )
 
         val classes = roomRows(all, "TEST-ROOM", "MON").filterIsInstance<RoomRow.Class>()
 
-        assertEquals(2, classes.size)
-        assertEquals(setOf("INTAKE-A", "INTAKE-B"), classes.map { it.intake }.toSet())
-        assertEquals(2, classes.map { it.key }.distinct().size)
+        assertEquals(1, classes.size)
+        assertEquals(listOf("INTAKE-A", "INTAKE-B", "INTAKE-C"), classes.single().intakes)
+        assertEquals(listOf("Lecturer A"), classes.single().lecturers)
+        assertEquals(1, classes.map { it.key }.distinct().size)
+    }
+
+    @Test
+    fun distinctClassesCollapsesExactDuplicatesButKeepsDifferentDays() {
+        val base = TimetableClass(
+            date = "2026-12-07",
+            time = "09:00 - 10:00",
+            room = "TEST-ROOM",
+            loc = "TEST-CAMPUS",
+            module = "TEST101",
+            lecturer = "Lecturer A",
+            weekday = "Mon",
+        )
+        val sameDifferentCase = base.copy(module = " test101 ", weekday = "MON")
+        val otherDay = base.copy(date = "2026-12-09", weekday = "Wed")
+
+        assertEquals(listOf(base, otherDay), listOf(base, sameDifferentCase, otherDay).distinctClasses())
     }
 
     @Test
@@ -204,7 +225,7 @@ class RoomScheduleTest {
 
         val klass = roomRows(all, "TEST-ROOM", "MON").filterIsInstance<RoomRow.Class>().single()
 
-        assertEquals("INTAKE-TEST", klass.intake)
+        assertEquals(listOf("INTAKE-TEST"), klass.intakes)
     }
 }
 

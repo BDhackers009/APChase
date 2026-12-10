@@ -28,8 +28,8 @@ sealed interface RoomRow {
         override val endMinute: Int,
         override val time: String,
         val module: String,
-        val intake: String,
-        val lecturer: String?,
+        val intakes: List<String>,
+        val lecturers: List<String>,
     ) : RoomRow
 
     data class Free(
@@ -59,34 +59,57 @@ fun roomClasses(classes: List<CampusClass>, room: String, day: String): List<Cam
                 startOf(klass),
                 endOf(klass),
                 moduleOf(klass).lowercase(Locale.ENGLISH),
-                klass.intake.orEmpty().trim().lowercase(Locale.ENGLISH),
-                klass.lecturer.orEmpty().trim().lowercase(Locale.ENGLISH),
             )
         }
 
 fun roomRows(classes: List<CampusClass>, room: String, day: String): List<RoomRow> {
-    val entries = roomClasses(classes, room, day).mapNotNull { klass ->
-        val rawStart = startOf(klass) ?: return@mapNotNull null
-        val rawEnd = endOf(klass) ?: return@mapNotNull null
-        val start = rawStart.coerceIn(ROOM_DAY_START_MINUTE, ROOM_DAY_END_MINUTE)
-        val end = rawEnd.coerceIn(start, ROOM_DAY_END_MINUTE)
-        if (end <= start) return@mapNotNull null
-        Entry(
-            start = start,
-            end = end,
-            module = moduleOf(klass),
-            intake = klass.intake?.trim().orEmpty(),
-            lecturer = klass.lecturer?.trim()?.takeIf { it.isNotEmpty() },
+    val entries = classes
+        .filter { it.room.orEmpty().trim().equals(room.trim(), ignoreCase = true) }
+        .filter { it.day.orEmpty().equals(day, ignoreCase = true) }
+        .mapNotNull { klass ->
+            val rawStart = startOf(klass) ?: return@mapNotNull null
+            val rawEnd = endOf(klass) ?: return@mapNotNull null
+            val start = rawStart.coerceIn(ROOM_DAY_START_MINUTE, ROOM_DAY_END_MINUTE)
+            val end = rawEnd.coerceIn(start, ROOM_DAY_END_MINUTE)
+            if (end <= start) return@mapNotNull null
+            Entry(
+                start = start,
+                end = end,
+                module = moduleOf(klass),
+                intake = klass.intake?.trim().orEmpty(),
+                lecturer = klass.lecturer?.trim()?.takeIf { it.isNotEmpty() },
+            )
+        }
+        .groupBy { entry ->
+            EntryKey(
+                start = entry.start,
+                end = entry.end,
+                module = entry.module.lowercase(Locale.ENGLISH),
+            )
+        }
+        .values
+        .map { group ->
+            val first = group.first()
+            MergedEntry(
+                start = first.start,
+                end = first.end,
+                module = first.module,
+                intakes = group.map { it.intake }
+                    .filter { it.isNotEmpty() }
+                    .distinctBy { it.lowercase(Locale.ENGLISH) }
+                    .sortedBy { it.lowercase(Locale.ENGLISH) },
+                lecturers = group.mapNotNull { it.lecturer }
+                    .distinctBy { it.lowercase(Locale.ENGLISH) }
+                    .sortedBy { it.lowercase(Locale.ENGLISH) },
+            )
+        }
+        .sortedWith(
+            compareBy(
+                { it.start },
+                { it.end },
+                { it.module.lowercase(Locale.ENGLISH) },
+            ),
         )
-    }.distinctBy { entry ->
-        EntryKey(
-            start = entry.start,
-            end = entry.end,
-            module = entry.module.lowercase(Locale.ENGLISH),
-            intake = entry.intake.lowercase(Locale.ENGLISH),
-            lecturer = entry.lecturer.orEmpty().lowercase(Locale.ENGLISH),
-        )
-    }
     if (entries.isEmpty()) return emptyList()
 
     val rows = mutableListOf<RoomRow>()
@@ -102,13 +125,13 @@ fun roomRows(classes: List<CampusClass>, room: String, day: String): List<RoomRo
             )
         }
         rows += RoomRow.Class(
-            key = "class|${entry.start}-${entry.end}|${entry.module}|${entry.intake}|${entry.lecturer.orEmpty()}",
+            key = "class|${entry.start}-${entry.end}|${entry.module}",
             startMinute = entry.start,
             endMinute = entry.end,
             time = timeLabel(entry.start, entry.end),
             module = entry.module,
-            intake = entry.intake,
-            lecturer = entry.lecturer,
+            intakes = entry.intakes,
+            lecturers = entry.lecturers,
         )
         cursor = maxOf(cursor, entry.end)
     }
@@ -131,12 +154,18 @@ private data class Entry(
     val lecturer: String?,
 )
 
+private data class MergedEntry(
+    val start: Int,
+    val end: Int,
+    val module: String,
+    val intakes: List<String>,
+    val lecturers: List<String>,
+)
+
 private data class EntryKey(
     val start: Int,
     val end: Int,
     val module: String,
-    val intake: String,
-    val lecturer: String,
 )
 
 private fun timeLabel(start: Int, end: Int): String =

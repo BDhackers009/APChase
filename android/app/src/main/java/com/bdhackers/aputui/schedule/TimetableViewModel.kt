@@ -28,6 +28,13 @@ import kotlinx.coroutines.withContext
 
 const val ALL_DAYS = "All"
 
+/** Collapses exact duplicate rows (same class repeated per intake/group in the source data). */
+fun List<TimetableClass>.distinctClasses(): List<TimetableClass> =
+    distinctBy { klass ->
+        listOf(klass.date, klass.time, klass.module, klass.room, klass.loc, klass.lecturer, klass.weekday)
+            .map { it.trim().lowercase(java.util.Locale.ENGLISH) }
+    }
+
 private val WEEKDAY_ORDER = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
 data class TimetableUiState(
@@ -239,7 +246,7 @@ class TimetableViewModel(
                 return@launch
             }
 
-            val cachedClasses = cached.snapshot?.classes.orEmpty()
+            val cachedClasses = cached.snapshot?.classes.orEmpty().distinctClasses()
             _state.update { state ->
                 state.copy(
                     classes = cachedClasses,
@@ -254,7 +261,7 @@ class TimetableViewModel(
 
             val result = withContext(workDispatcher) { refreshSafely(cached, week) }
             val displayed = result.snapshot ?: cached.snapshot
-            val displayedClasses = displayed?.classes.orEmpty()
+            val displayedClasses = displayed?.classes.orEmpty().distinctClasses()
             _state.update { state ->
                 state.copy(
                     classes = displayedClasses,
