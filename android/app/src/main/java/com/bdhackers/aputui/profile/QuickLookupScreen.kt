@@ -98,6 +98,7 @@ fun QuickLookupScreen(
                 onSection = onSection,
                 onReload = onReload,
                 onSaveIntake = onSaveIntake,
+                onUseIntake = onUseIntake,
             )
         }
     }
@@ -201,6 +202,7 @@ private fun LookupResult(
     onSection: (LookupSection) -> Unit,
     onReload: () -> Unit,
     onSaveIntake: () -> Unit,
+    onUseIntake: (String) -> Unit,
 ) {
     val identity = requireNotNull(state.identity)
     BoardSection(title = "Looking up", trailing = "preview")
@@ -214,6 +216,27 @@ private fun LookupResult(
             detail = "Classes and exams are matched by intake code only.",
             tone = BoardTone.Caution,
         )
+    }
+
+    if (!state.loadingData && state.classes.isEmpty() && state.suggestions.isNotEmpty()) {
+        Text(
+            text = "Did you mean one of these intake codes?",
+            style = BoardLabel,
+            color = boardPalette().muted,
+            modifier = Modifier.semantics { heading() },
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            state.suggestions.forEach { suggestion ->
+                BoardAction(
+                    label = suggestion,
+                    onClick = { onUseIntake(suggestion) },
+                    variant = BoardActionVariant.Filter,
+                )
+            }
+        }
     }
 
     if (state.availableIntakes.size > 1) {

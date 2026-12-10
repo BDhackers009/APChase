@@ -1,5 +1,10 @@
 package com.bdhackers.aputui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -11,6 +16,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.engine.Exam
 import com.bdhackers.aputui.engine.TimetableClass
@@ -308,8 +315,206 @@ class QuickLookupScreenTest {
 
         composeRule.onNode(hasClickAction() and hasText("Look up")).assertHeightIsAtLeast(48.dp)
     }
-}
 
+    @Test
+    fun emptyResultShowsSuggestionHeadingAndChipsThatFireOnUseIntake() {
+        var tapped: String? = null
+        composeRule.setContent {
+            ApuCompanionTheme {
+                QuickLookupScreen(
+                    state = resultState.copy(
+                        identity = QuickLookupIdentity(null, "APU1F2501XX", ""),
+                        availableIntakes = listOf("APU1F2501XX"),
+                        classes = emptyList(),
+                        suggestions = listOf("APU1F2501XX(BIS)", "APU1F2501XX(ISS)"),
+                    ),
+                    onQueryChange = {},
+                    onLookup = {},
+                    onSelectIntake = {},
+                    onPreviousWeek = {},
+                    onNextWeek = {},
+                    onSelectDay = {},
+                    onSection = {},
+                    onReload = {},
+                    onSaveIntake = {},
+                    onUseIntake = { tapped = it },
+                    onRemoveIntake = {},
+                    onClearSavedIntakes = {},
+                    onClear = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Did you mean one of these intake codes?").assertIsDisplayed()
+        composeRule.onNode(hasClickAction() and hasText("APU1F2501XX(BIS)")).assertIsDisplayed()
+        composeRule.onNode(hasClickAction() and hasText("APU1F2501XX(ISS)")).performClick()
+        assertEquals("APU1F2501XX(ISS)", tapped)
+    }
+
+    @Test
+    fun noSuggestionsHidesTheHeading() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                QuickLookupScreen(
+                    state = resultState.copy(
+                        identity = QuickLookupIdentity(null, "APU1F2501XX", ""),
+                        availableIntakes = listOf("APU1F2501XX"),
+                        classes = emptyList(),
+                    ),
+                    onQueryChange = {},
+                    onLookup = {},
+                    onSelectIntake = {},
+                    onPreviousWeek = {},
+                    onNextWeek = {},
+                    onSelectDay = {},
+                    onSection = {},
+                    onReload = {},
+                    onSaveIntake = {},
+                    onUseIntake = {},
+                    onRemoveIntake = {},
+                    onClearSavedIntakes = {},
+                    onClear = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("Did you mean one of these intake codes?").assertCountEquals(0)
+    }
+
+    @Test
+    fun nonEmptyClassesHideSuggestionsEvenWhenPresent() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                QuickLookupScreen(
+                    state = resultState.copy(
+                        identity = QuickLookupIdentity(null, "APU1F2501XX", ""),
+                        availableIntakes = listOf("APU1F2501XX"),
+                        suggestions = listOf("APU1F2501XX(ISS)"),
+                    ),
+                    onQueryChange = {},
+                    onLookup = {},
+                    onSelectIntake = {},
+                    onPreviousWeek = {},
+                    onNextWeek = {},
+                    onSelectDay = {},
+                    onSection = {},
+                    onReload = {},
+                    onSaveIntake = {},
+                    onUseIntake = {},
+                    onRemoveIntake = {},
+                    onClearSavedIntakes = {},
+                    onClear = {},
+                )
+            }
+        }
+
+        // resultState carries one class, so classes.isEmpty() is false: gate stays shut.
+        composeRule.onAllNodesWithText("Did you mean one of these intake codes?").assertCountEquals(0)
+        composeRule.onNodeWithText("TEST101").assertIsDisplayed()
+    }
+
+    @Test
+    fun classesOnOtherDaysStillHideSuggestions() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                QuickLookupScreen(
+                    state = resultState.copy(
+                        identity = QuickLookupIdentity(null, "APU1F2501XX", ""),
+                        availableIntakes = listOf("APU1F2501XX"),
+                        selectedDay = "TUE",
+                        suggestions = listOf("APU1F2501XX(ISS)"),
+                    ),
+                    onQueryChange = {},
+                    onLookup = {},
+                    onSelectIntake = {},
+                    onPreviousWeek = {},
+                    onNextWeek = {},
+                    onSelectDay = {},
+                    onSection = {},
+                    onReload = {},
+                    onSaveIntake = {},
+                    onUseIntake = {},
+                    onRemoveIntake = {},
+                    onClearSavedIntakes = {},
+                    onClear = {},
+                )
+            }
+        }
+
+        // visibleClasses is empty for TUE, but classes is non-empty: no chips.
+        composeRule.onAllNodesWithText("Did you mean one of these intake codes?").assertCountEquals(0)
+    }
+
+    @Test
+    fun loadingStateShowsNoSuggestionChips() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                QuickLookupScreen(
+                    state = resultState.copy(
+                        identity = QuickLookupIdentity(null, "APU1F2501XX", ""),
+                        availableIntakes = listOf("APU1F2501XX"),
+                        classes = emptyList(),
+                        loadingData = true,
+                        suggestions = listOf("APU1F2501XX(ISS)"),
+                    ),
+                    onQueryChange = {},
+                    onLookup = {},
+                    onSelectIntake = {},
+                    onPreviousWeek = {},
+                    onNextWeek = {},
+                    onSelectDay = {},
+                    onSection = {},
+                    onReload = {},
+                    onSaveIntake = {},
+                    onUseIntake = {},
+                    onRemoveIntake = {},
+                    onClearSavedIntakes = {},
+                    onClear = {},
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("Did you mean one of these intake codes?").assertCountEquals(0)
+    }
+
+    @Test
+    fun suggestionChipsKeepLargeTapTargetsAtDoubleFontScale() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    QuickLookupScreen(
+                        state = resultState.copy(
+                            identity = QuickLookupIdentity(null, "APU1F2501XX", ""),
+                            availableIntakes = listOf("APU1F2501XX"),
+                            classes = emptyList(),
+                            suggestions = listOf("APU1F2501XX(ISS)"),
+                        ),
+                        onQueryChange = {},
+                        onLookup = {},
+                        onSelectIntake = {},
+                        onPreviousWeek = {},
+                        onNextWeek = {},
+                        onSelectDay = {},
+                        onSection = {},
+                        onReload = {},
+                        onSaveIntake = {},
+                        onUseIntake = {},
+                        onRemoveIntake = {},
+                        onClearSavedIntakes = {},
+                        onClear = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Did you mean one of these intake codes?")
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNode(hasClickAction() and hasText("APU1F2501XX(ISS)"))
+            .performScrollTo().assertHeightIsAtLeast(48.dp)
+    }
+}
 private val resultState = QuickLookupUiState(
     identity = QuickLookupIdentity("tp123456", "INTAKE-B", "GROUP-B"),
     availableIntakes = listOf("INTAKE-A", "INTAKE-B"),
