@@ -61,7 +61,8 @@ object IcsCalendarBuilder {
                 compareBy<ParsedEvent> { it.start }
                     .thenBy { it.end }
                     .thenBy { it.summary.lowercase(Locale.ENGLISH) }
-                    .thenBy { it.location.lowercase(Locale.ENGLISH) },
+                    .thenBy { it.location.lowercase(Locale.ENGLISH) }
+                    .thenBy { uidFor(it.klass) },
             )
         val stampText = UTC_FORMAT.format(now)
         val lines = mutableListOf(

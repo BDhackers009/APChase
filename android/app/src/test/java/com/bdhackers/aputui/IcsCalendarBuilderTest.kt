@@ -214,6 +214,15 @@ class IcsCalendarBuilderTest {
     }
 
     @Test
+    fun tiedEventsAreDeterministicRegardlessOfInputOrder() {
+        val first = klass(module = "TEST-TIE", room = "TEST-ROOM-9", lecturer = "TEST-LECTURER-A")
+        val second = klass(module = "TEST-TIE", room = "TEST-ROOM-9", lecturer = "TEST-LECTURER-B")
+        val forward = IcsCalendarBuilder.build(listOf(first, second), weekMonday, stamp).text
+        val reversed = IcsCalendarBuilder.build(listOf(second, first), weekMonday, stamp).text
+        assertEquals(forward, reversed)
+    }
+
+    @Test
     fun emptyAndAllUnparseableReturnNoText() {
         val empty = IcsCalendarBuilder.build(emptyList(), weekMonday, stamp)
         assertNull(empty.text)
