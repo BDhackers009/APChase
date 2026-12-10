@@ -53,6 +53,7 @@ import kotlinx.coroutines.launch
 import java.time.Instant
 import com.bdhackers.aputui.attendance.AttendanceScreen
 import com.bdhackers.aputui.attendance.AttendanceViewModel
+import com.bdhackers.aputui.attendance.lowestAttendanceStrip
 import com.bdhackers.aputui.auth.AuthApi
 import com.bdhackers.aputui.auth.AuthScreen
 import com.bdhackers.aputui.auth.authFailureText
@@ -178,10 +179,19 @@ fun AppNavigation(
             }
             composable(Route.Today) {
                 val todayState by todayViewModel.state.collectAsStateWithLifecycle()
+                val attendanceState by attendanceViewModel.state.collectAsStateWithLifecycle()
+                val lowestAttendance = remember(attendanceState.signedIn, attendanceState.summary) {
+                    if (attendanceState.signedIn) {
+                        lowestAttendanceStrip(attendanceState.summary)
+                    } else {
+                        null
+                    }
+                }
                 TodayScreen(
                     state = todayState,
                     onRefresh = todayViewModel::refresh,
                     onHardRefresh = todayViewModel::hardRefresh,
+                    lowestAttendance = lowestAttendance,
                 )
             }
             composable(Route.Timetable) {

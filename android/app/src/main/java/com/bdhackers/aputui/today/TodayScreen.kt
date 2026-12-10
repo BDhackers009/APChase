@@ -24,6 +24,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.bdhackers.aputui.attendance.LowestAttendanceStrip
+import com.bdhackers.aputui.attendance.SubjectSummary
+import com.bdhackers.aputui.attendance.displayName
 import com.bdhackers.aputui.banner.BreakBanner
 import com.bdhackers.aputui.banner.BreakSignals
 import com.bdhackers.aputui.banner.NO_CLASSES_TODAY
@@ -89,6 +92,7 @@ fun TodayScreen(
     state: TodayUiState,
     onRefresh: () -> Unit,
     onHardRefresh: (() -> Unit)? = null,
+    lowestAttendance: LowestAttendanceStrip? = null,
     clock: Clock = SystemClock,
     tickIntervalMs: Long = 30_000L,
 ) {
@@ -176,6 +180,9 @@ fun TodayScreen(
                 )
                 if (state.nextExam != null) {
                     ExamChecklistCard()
+                }
+                lowestAttendance?.let { strip ->
+                    LowestAttendanceBlock(strip)
                 }
             }
         }
@@ -352,6 +359,38 @@ private fun ExamBlock(
                 .semantics { liveRegion = LiveRegionMode.Polite },
         )
     }
+}
+
+@Composable
+private fun LowestAttendanceBlock(strip: LowestAttendanceStrip) {
+    BoardSection(
+        index = "04",
+        title = "Lowest attendance",
+        trailing = if (strip.semester.isBlank()) null else "Semester " + strip.semester,
+    )
+    Text(
+        text = SubjectSummary(
+            module = strip.module,
+            subject = strip.subject,
+            totalClasses = strip.totalClasses,
+            absent = strip.absent,
+            percent = null,
+        ).displayName(),
+        style = BoardValue,
+        color = boardPalette().ink,
+    )
+    Text(
+        text = String.format(
+            Locale.ENGLISH,
+            "%.1f%% · %d of %d %s",
+            strip.exactPercent,
+            strip.attended,
+            strip.totalClasses,
+            if (strip.totalClasses == 1) "class" else "classes",
+        ),
+        style = BoardBody,
+        color = boardPalette().muted,
+    )
 }
 
 private fun parseTimestamp(value: String): OffsetDateTime? =
