@@ -897,4 +897,10 @@ transcribed — counts/booleans only below.
 Branch I counts-only; amend the spec to partial exact-unique Branch N
 (5/7 coverage, no fuzzy matching, failures show not-found copy); or
 NO-GO. Recorded counts do not include any staff name/email/phone value.
-
+**Decision (2026-12-12): NO-GO by user choice.** Branch N failed the
+strict 100% rule (5/7 exact-unique; 2 differ by an inserted patronymic
+token; N2 no help). Branch I was not debug-probed and partial Branch N
+was not pursued; the user elected to stop rather than relax the gate
+or fund the Branch-I probe. No app code was built for this slice.
+Revisit only via §5 triggers (server-side single-record lookup, or
+structured staff id + contacts in timetable/campus payloads).
