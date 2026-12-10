@@ -310,6 +310,70 @@ class TodayViewModelTest {
         assertNull(viewModel.state.value.error)
         assertFalse(viewModel.state.value.loading)
     }
+
+    @Test
+    fun aLoadedEmptyWeekIsLoadedButHasNoClassesToday() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = FakeTodayRepository(
+            cachedCurrent = cachedTimetable.copy(classes = emptyList()),
+            currentDaily = emptyDaily,
+            adjacentDaily = emptyDaily,
+            selectedNextClass = null,
+        )
+        val viewModel = TodayViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
+
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertTrue(state.hasTimetableData)
+        assertFalse(state.hasClassesToday)
+    }
+
+    @Test
+    fun aClassThatAlreadyFinishedStillCountsAsScheduledToday() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val afternoonClock = Clock.fixed(Instant.parse("2026-11-25T05:00:00Z"), ZoneOffset.UTC)
+        val repository = FakeTodayRepository(
+            cachedCurrent = cachedTimetable,
+            currentDaily = emptyDaily,
+            adjacentDaily = emptyDaily,
+            selectedNextClass = null,
+        )
+        val viewModel = TodayViewModel(
+            repository,
+            afternoonClock,
+            StandardTestDispatcher(testScheduler),
+        )
+
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertTrue(state.todayClasses.isEmpty())
+        assertTrue(state.hasClassesToday)
+        assertTrue(state.hasTimetableData)
+    }
+
+    @Test
+    fun aMissingProfileLeavesTheBreakSignalsUnloaded() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val repository = FakeTodayRepository(
+            engineConfig = EngineConfig(
+                tp = "",
+                intake = "",
+                group = "",
+                availableIntakes = emptyList(),
+            ),
+        )
+        val viewModel = TodayViewModel(repository, fixedClock, StandardTestDispatcher(testScheduler))
+
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertFalse(state.hasTimetableData)
+        assertFalse(state.hasClassesToday)
+        assertFalse(state.loading)
+        assertNull(state.error)
+    }
 }
 
 private val config = EngineConfig(
@@ -445,6 +509,7 @@ private class FakeTodayRepository(
     private val currentDaily: DailySnapshot = cachedDaily,
     private val adjacentDaily: DailySnapshot = followingWeekDaily,
     private val selectedNextClass: ClassEvent? = followingWeekClass,
+    private val engineConfig: EngineConfig = config,
 ) : ApuRepository {
     val callContexts = mutableListOf<Pair<String, CoroutineContext?>>()
     val weeksRequested = mutableListOf<String>()
@@ -456,7 +521,7 @@ private class FakeTodayRepository(
 
     override suspend fun loadConfig(): EngineConfig {
         record("loadConfig")
-        return config
+        return engineConfig
     }
 
     override suspend fun saveConfig(config: EngineConfig) = Unit
@@ -478,7 +543,10 @@ private class FakeTodayRepository(
         refreshCalls += 1
         if (failRefreshes) throw SyntheticEngineException(refreshErrorCode)
         refreshGate?.await()
-        return cachedTimetable.copy(refreshedAt = "2026-11-25T10:00:00+08:00", fromCache = false)
+        return (cachedCurrent ?: cachedTimetable).copy(
+            refreshedAt = "2026-11-25T10:00:00+08:00",
+            fromCache = false,
+        )
     }
 
     override suspend fun cachedExams(intake: String): ExamSnapshot? {

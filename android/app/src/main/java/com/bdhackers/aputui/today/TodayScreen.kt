@@ -24,6 +24,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.bdhackers.aputui.banner.BreakBanner
+import com.bdhackers.aputui.banner.BreakSignals
+import com.bdhackers.aputui.banner.NO_CLASSES_TODAY
+import com.bdhackers.aputui.banner.NO_CLASSES_TODAY_DETAIL
+import com.bdhackers.aputui.banner.todayBreakBanner
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.ExamEvent
 import com.bdhackers.aputui.ui.theme.BoardBody
@@ -125,6 +130,25 @@ fun TodayScreen(
             )
         } else if (state.error != null) {
             BoardNotice(message = state.error, tone = BoardTone.Alert)
+        }
+
+        val breakBanner = todayBreakBanner(
+            now = currentNow,
+            signals = BreakSignals(
+                loading = state.loading,
+                dataStale = state.timetableFreshness.stale,
+                offline = state.offline,
+                error = state.error,
+                dataLoaded = state.hasTimetableData,
+            ),
+            hasClassesToday = state.hasClassesToday,
+        )
+        if (breakBanner == BreakBanner.Today) {
+            BoardNotice(
+                message = NO_CLASSES_TODAY,
+                detail = NO_CLASSES_TODAY_DETAIL,
+                tone = BoardTone.Caution,
+            )
         }
 
         when {

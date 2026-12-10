@@ -14,6 +14,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.bdhackers.aputui.banner.NO_CLASSES_TODAY
+import com.bdhackers.aputui.banner.NO_CLASSES_TODAY_DETAIL
 import com.bdhackers.aputui.engine.ClassEvent
 import com.bdhackers.aputui.engine.ExamEvent
 import com.bdhackers.aputui.today.TodayFreshness
@@ -214,6 +216,68 @@ class TodayScreenTest {
     }
 
     @Test
+    fun noClassesOnAWeekdayShowsTheBreakNotice() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(state = loadedEmptyState, onRefresh = {}, clock = fixedClock(now))
+            }
+        }
+
+        composeRule.onNodeWithText(NO_CLASSES_TODAY).assertIsDisplayed()
+        composeRule.onNodeWithText(NO_CLASSES_TODAY_DETAIL).assertIsDisplayed()
+        composeRule.onNodeWithText("No classes left today.").assertIsDisplayed()
+    }
+
+    @Test
+    fun aDayThatHadClassesDoesNotShowTheBreakNotice() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = loadedEmptyState.copy(hasClassesToday = true),
+                    onRefresh = {},
+                    clock = fixedClock(now),
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText(NO_CLASSES_TODAY).assertCountEquals(0)
+    }
+
+    @Test
+    fun weekendsDoNotShowTheBreakNotice() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = loadedEmptyState,
+                    onRefresh = {},
+                    clock = fixedClock(OffsetDateTime.parse("2026-11-28T10:00:00+08:00")),
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText(NO_CLASSES_TODAY).assertCountEquals(0)
+    }
+
+    @Test
+    fun offlineOrStaleDataDoesNotShowTheBreakNotice() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                TodayScreen(
+                    state = loadedEmptyState.copy(
+                        offline = true,
+                        stale = true,
+                        error = "Couldn't refresh. Showing saved data.",
+                    ),
+                    onRefresh = {},
+                    clock = fixedClock(now),
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText(NO_CLASSES_TODAY).assertCountEquals(0)
+    }
+
+    @Test
     fun increasedFontScaleKeepsClassDetailsAndRefreshTargetVisible() {
         composeRule.setContent {
             CompositionLocalProvider(
@@ -272,6 +336,8 @@ private val emptyState = TodayUiState(
     stale = false,
     loading = false,
 )
+
+private val loadedEmptyState = emptyState.copy(hasTimetableData = true)
 
 private fun fixedClock(value: OffsetDateTime): Clock =
     Clock.fixed(value.toInstant(), ZoneOffset.ofHours(8))

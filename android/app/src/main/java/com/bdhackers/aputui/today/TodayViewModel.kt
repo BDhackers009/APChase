@@ -48,6 +48,8 @@ data class TodayUiState(
     val stale: Boolean = false,
     val loading: Boolean = true,
     val error: String? = null,
+    val hasTimetableData: Boolean = false,
+    val hasClassesToday: Boolean = false,
 ) {
     val hasCachedData: Boolean
         get() = timetableFreshness.fromCache || nextClassFreshness.fromCache || examFreshness.fromCache
@@ -149,6 +151,7 @@ class TodayViewModel(
             nextDaily = nextDaily,
             cachedNextClass = daily.nextClass ?: nextDaily.nextClass,
             nextClassFromAdjacent = nextClassFromAdjacent,
+            todayWeekday = now.dayOfWeek.name.take(3),
         )
     }
 
@@ -218,6 +221,8 @@ class TodayViewModel(
                 examFreshness.stale || nextClassFreshness.stale,
             loading = false,
             error = error,
+            hasTimetableData = timetable != null,
+            hasClassesToday = timetable.hasClassOn(todayWeekday),
         )
     }
 
@@ -245,6 +250,8 @@ class TodayViewModel(
             examFreshness = examFreshness,
             stale = timetableFreshness.stale || examFreshness.stale || nextClassFreshness.stale,
             loading = true,
+            hasTimetableData = timetable != null,
+            hasClassesToday = timetable.hasClassOn(todayWeekday),
         )
     }
 
@@ -260,6 +267,9 @@ class TodayViewModel(
 
         private fun mondayOf(date: LocalDate): LocalDate =
             date.minusDays((date.dayOfWeek.value - 1).toLong())
+
+        private fun TimetableSnapshot?.hasClassOn(weekday: String): Boolean =
+            this?.classes.orEmpty().any { it.weekday.trim().equals(weekday, ignoreCase = true) }
 
         private fun TimetableSnapshot?.freshness(ageSeconds: Long?, failed: Boolean): TodayFreshness =
             TodayFreshness(
@@ -303,4 +313,5 @@ private data class CachedRequest(
     val nextDaily: DailySnapshot,
     val cachedNextClass: ClassEvent?,
     val nextClassFromAdjacent: Boolean,
+    val todayWeekday: String,
 )
