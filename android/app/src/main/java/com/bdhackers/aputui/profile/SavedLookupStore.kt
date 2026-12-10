@@ -24,14 +24,14 @@ class SharedPreferencesSavedLookupStore(context: Context) : SavedLookupStore {
     override fun save(code: String, group: String?) {
         val value = code.trim().uppercase()
         if (value.isBlank()) return
-        val next = load().filterNot { it.code == value }.toMutableList()
+        val next = load().filterNot { intakeKey(it.code) == intakeKey(value) }.toMutableList()
         next += SavedIntake(value, group?.takeIf { it.isNotBlank() })
         write(next.takeLast(HISTORY_LIMIT))
     }
 
     override fun remove(code: String) {
         val value = code.trim().uppercase()
-        write(load().filterNot { it.code == value })
+        write(load().filterNot { intakeKey(it.code) == intakeKey(value) })
     }
 
     override fun clear() = write(emptyList())

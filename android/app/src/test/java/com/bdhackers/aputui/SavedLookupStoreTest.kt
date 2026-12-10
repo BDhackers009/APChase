@@ -50,4 +50,46 @@ class SavedLookupStoreTest {
         store.clear()
         assertEquals(emptyList<SavedIntake>(), store.load())
     }
+
+    @Test
+    fun separatorVariantSaveReplacesInsteadOfDuplicating() {
+        val store = SharedPreferencesSavedLookupStore(ApplicationProvider.getApplicationContext())
+
+        store.save("APU1F2501XX(ISS)", null)
+        store.save("apu1f2501xx-iss", null)
+
+        // One slot burned, latest verbatim (stored trim+uppercase) retained.
+        assertEquals(
+            listOf(SavedIntake("APU1F2501XX-ISS", null)),
+            store.load(),
+        )
+    }
+
+    @Test
+    fun separatorVariantSaveKeepsCapAndOrder() {
+        val store = SharedPreferencesSavedLookupStore(ApplicationProvider.getApplicationContext())
+
+        listOf("AAA", "BBB", "CCC", "DDD").forEach { store.save(it, null) }
+        store.save("APU1F2501XX(ISS)", null)
+        store.save("APU1F2501XX ISS", "G1")
+
+        // Variant moves to the end with its group; still five entries, newest last.
+        assertEquals(
+            listOf("AAA", "BBB", "CCC", "DDD", "APU1F2501XX ISS"),
+            store.load().map { it.code },
+        )
+        assertEquals("G1", store.load().last().group)
+    }
+
+    @Test
+    fun removeBySeparatorVariantRemovesTheStoredEntry() {
+        val store = SharedPreferencesSavedLookupStore(ApplicationProvider.getApplicationContext())
+
+        store.save("APU1F2501XX(ISS)", "G1")
+        store.save("BBB", null)
+
+        store.remove("APU1F2501XX ISS")
+
+        assertEquals(listOf(SavedIntake("BBB", null)), store.load())
+    }
 }
