@@ -187,6 +187,7 @@ fun AppNavigation(
                     onPreviousWeek = timetableViewModel::previousWeek,
                     onNextWeek = timetableViewModel::nextWeek,
                     onSelectDay = timetableViewModel::selectDay,
+                    onSelectViewMode = timetableViewModel::setViewMode,
                     onOpenRoom = timetableViewModel::openRoom,
                     onCloseRoom = timetableViewModel::closeRoom,
                 )

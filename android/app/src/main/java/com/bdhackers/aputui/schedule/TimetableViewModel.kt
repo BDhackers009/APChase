@@ -37,6 +37,41 @@ fun List<TimetableClass>.distinctClasses(): List<TimetableClass> =
 
 private val WEEKDAY_ORDER = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
+enum class TimetableViewMode { Day, Week }
+
+const val UNKNOWN_DAY = "Unknown day"
+
+data class DayGroup(
+    val day: String,
+    val classes: List<TimetableClass>,
+)
+
+private val START_TIME_REGEX = Regex("""^(\d{1,2}):(\d{2})\s*([AaPp][Mm])?""")
+
+/** Start minute of the first time in [time], or [Int.MAX_VALUE] so unparseable times sort last. */
+private fun startMinuteOrLast(time: String): Int {
+    val match = START_TIME_REGEX.find(time.trim()) ?: return Int.MAX_VALUE
+    val hourRaw = match.groupValues[1].toIntOrNull() ?: return Int.MAX_VALUE
+    val minute = match.groupValues[2].toIntOrNull() ?: return Int.MAX_VALUE
+    if (minute !in 0..59) return Int.MAX_VALUE
+    val meridiem = match.groupValues[3].uppercase(Locale.ENGLISH)
+    val hour = when (meridiem) {
+        "AM" -> when {
+            hourRaw !in 1..12 -> return Int.MAX_VALUE
+            hourRaw == 12 -> 0
+            else -> hourRaw
+        }
+        "PM" -> when {
+            hourRaw !in 1..12 -> return Int.MAX_VALUE
+            hourRaw == 12 -> 12
+            else -> hourRaw + 12
+        }
+        else -> hourRaw
+    }
+    if (hour !in 0..23) return Int.MAX_VALUE
+    return hour * 60 + minute
+}
+
 data class TimetableUiState(
     val week: String = "",
     val classes: List<TimetableClass> = emptyList(),
@@ -55,6 +90,7 @@ data class TimetableUiState(
     val roomLoading: Boolean = false,
     val roomError: String? = null,
     val currentWeek: String = "",
+    val viewMode: TimetableViewMode = TimetableViewMode.Day,
 ) {
     val days: List<String>
         get() = if (room != null) {
@@ -85,6 +121,26 @@ data class TimetableUiState(
             classes
         } else {
             classes.filter { it.weekday.equals(selectedDay, ignoreCase = true) }
+        }
+
+    val weekGroups: List<DayGroup>
+        get() {
+            val sorted = classes.sortedWith(
+                compareBy<TimetableClass> { startMinuteOrLast(it.time) }
+                    .thenBy { it.time }
+                    .thenBy { it.module.lowercase(Locale.ENGLISH) },
+            )
+            val byDay = sorted.groupBy { klass ->
+                val day = klass.weekday.trim().uppercase(Locale.ENGLISH)
+                if (day in WEEKDAY_ORDER) day else UNKNOWN_DAY
+            }
+            val ordered = WEEKDAY_ORDER.mapNotNull { day ->
+                byDay[day]?.let { DayGroup(day = day, classes = it) }
+            }
+            val unknown = byDay[UNKNOWN_DAY]?.let {
+                DayGroup(day = UNKNOWN_DAY, classes = it)
+            }
+            return if (unknown != null) ordered + unknown else ordered
         }
 }
 
@@ -158,6 +214,10 @@ class TimetableViewModel(
 
     fun selectDay(day: String) {
         _state.update { it.copy(selectedDay = day) }
+    }
+
+    fun setViewMode(mode: TimetableViewMode) {
+        _state.update { it.copy(viewMode = mode) }
     }
 
     private fun navigateWeeks(weeks: Long) {

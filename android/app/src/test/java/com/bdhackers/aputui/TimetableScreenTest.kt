@@ -37,6 +37,7 @@ import com.bdhackers.aputui.schedule.ROOM_TIMES_UNAVAILABLE
 import com.bdhackers.aputui.schedule.ROOM_GAP_LABEL
 import com.bdhackers.aputui.schedule.TimetableScreen
 import com.bdhackers.aputui.schedule.TimetableUiState
+import com.bdhackers.aputui.schedule.TimetableViewMode
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
 import java.time.OffsetDateTime
 import org.junit.Assert.assertEquals
@@ -456,12 +457,137 @@ class TimetableScreenTest {
         assertEquals(1, closed)
     }
 
+    @Test
+    fun weekModeShowsDaySectionsWithTodayMarkerOnCurrentWeekOnly() {
+        render(
+            populatedState.copy(
+                viewMode = TimetableViewMode.Week,
+                currentWeek = "2026-11-30",
+            ),
+        )
+
+        composeRule.onNodeWithText("Monday").assertIsDisplayed()
+        composeRule.onNodeWithText("Wednesday").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Tuesday").assertCountEquals(0)
+        composeRule.onAllNodesWithText("TEST101").onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("TEST102").onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Today").assertCountEquals(1)
+        composeRule.onAllNodesWithText("All").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Mon").assertCountEquals(0)
+    }
+
+    @Test
+    fun weekModeTodayMarkerIsAbsentOutsideCurrentWeek() {
+        render(
+            populatedState.copy(
+                viewMode = TimetableViewMode.Week,
+                week = "2026-12-07",
+                currentWeek = "2026-11-30",
+            ),
+        )
+
+        composeRule.onNodeWithText("Week of 7 Dec 2026").assertIsDisplayed()
+        composeRule.onNodeWithText("Monday").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Today").assertCountEquals(0)
+    }
+
+    @Test
+    fun dayWeekToggleReportsSelectionAndMarksCurrentModeSelected() {
+        val modes = mutableListOf<TimetableViewMode>()
+        render(populatedState, onSelectViewMode = { modes += it })
+
+        val daySelected = composeRule.onNodeWithText("Day").fetchSemanticsNode()
+            .config[SemanticsProperties.Selected]
+        val weekSelected = composeRule.onNodeWithText("Week").fetchSemanticsNode()
+            .config[SemanticsProperties.Selected]
+        assertEquals(true, daySelected)
+        assertEquals(false, weekSelected)
+
+        composeRule.onNodeWithText("Week").performClick()
+        composeRule.onNodeWithText("Day").performClick()
+
+        assertEquals(
+            listOf(TimetableViewMode.Week, TimetableViewMode.Day),
+            modes,
+        )
+    }
+
+    @Test
+    fun weekModeRoomChipTapOpensTheRoom() {
+        val opened = mutableListOf<Pair<String, String>>()
+        render(
+            populatedState.copy(viewMode = TimetableViewMode.Week),
+            onOpenRoom = { room, day -> opened += room to day },
+        )
+
+        composeRule.onNodeWithContentDescription("Room TEST-ROOM schedule").performClick()
+
+        assertEquals(listOf("TEST-ROOM" to "MON"), opened)
+    }
+
+    @Test
+    fun weekModeEmptyWeekShowsTheEmptyMessage() {
+        render(
+            populatedState.copy(
+                viewMode = TimetableViewMode.Week,
+                classes = emptyList(),
+                fromCache = false,
+                refreshedAt = null,
+            ),
+        )
+
+        composeRule.onNodeWithText("No classes for the week of 30 Nov 2026.").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Monday").assertCountEquals(0)
+        composeRule.onNodeWithText("Week").assertIsDisplayed()
+    }
+
+    @Test
+    fun roomModeHidesTheDayWeekToggleEvenInWeekMode() {
+        render(roomModeState.copy(viewMode = TimetableViewMode.Week))
+
+        composeRule.onAllNodesWithText("Day").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Week").assertCountEquals(0)
+        composeRule.onNodeWithText("Show all classes").assertIsDisplayed()
+    }
+
+    @Test
+    fun weekModeAtTwoTimesFontScaleKeepsToggleChipsAndClassRows() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+            ) {
+                ApuCompanionTheme {
+                    TimetableScreen(
+                        state = populatedState.copy(
+                            viewMode = TimetableViewMode.Week,
+                            currentWeek = "2026-11-30",
+                        ),
+                        onRefresh = {},
+                        onPreviousWeek = {},
+                        onNextWeek = {},
+                        onSelectDay = {},
+                        now = now,
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Day").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Week").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        composeRule.onAllNodesWithText("TEST101").onFirst().assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription("Room TEST-ROOM schedule")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+    }
+
     private fun render(
         state: TimetableUiState,
         onRefresh: () -> Unit = {},
         onPreviousWeek: () -> Unit = {},
         onNextWeek: () -> Unit = {},
         onSelectDay: (String) -> Unit = {},
+        onSelectViewMode: (TimetableViewMode) -> Unit = {},
         onOpenRoom: (String, String) -> Unit = { _, _ -> },
         onCloseRoom: () -> Unit = {},
     ) {
@@ -473,6 +599,7 @@ class TimetableScreenTest {
                     onPreviousWeek = onPreviousWeek,
                     onNextWeek = onNextWeek,
                     onSelectDay = onSelectDay,
+                    onSelectViewMode = onSelectViewMode,
                     onOpenRoom = onOpenRoom,
                     onCloseRoom = onCloseRoom,
                     now = now,

@@ -18,7 +18,9 @@ import com.bdhackers.aputui.engine.TimetableSnapshot
 import com.bdhackers.aputui.schedule.ALL_DAYS
 import com.bdhackers.aputui.schedule.ROOM_LOAD_FAILED
 import com.bdhackers.aputui.schedule.RoomRow
+import com.bdhackers.aputui.schedule.TimetableUiState
 import com.bdhackers.aputui.schedule.TimetableViewModel
+import com.bdhackers.aputui.schedule.TimetableViewMode
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -517,6 +519,130 @@ class TimetableViewModelTest {
 
         assertEquals("TEST-ROOM", viewModel.state.value.room)
         assertEquals("MON", viewModel.state.value.selectedDay)
+    }
+
+    @Test
+    fun weekGroupsOrderMondayToSundayWithUnknownLast() {
+        fun klass(weekday: String, module: String) = TimetableClass(
+            date = "",
+            time = "09:00 - 10:00",
+            room = "",
+            loc = "",
+            module = module,
+            lecturer = "",
+            weekday = weekday,
+        )
+        val mon = klass("Mon", "MON101")
+        val tue = klass(" tue ", "TUE101")
+        val wed = klass("Wed", "WED101")
+        val fri = klass("FRI", "FRI101")
+        val sun = klass("SUN", "SUN101")
+        val unknown1 = klass("???", "U003")
+        val unknown2 = klass("", "U001")
+        val unknown3 = klass("Holiday", "U002")
+        val state = TimetableUiState(
+            classes = listOf(sun, unknown1, wed, unknown2, mon, fri, unknown3, tue),
+        )
+
+        val groups = state.weekGroups
+
+        assertEquals(
+            listOf("MON", "TUE", "WED", "FRI", "SUN", "Unknown day"),
+            groups.map { it.day },
+        )
+        assertEquals(listOf(mon), groups.first { it.day == "MON" }.classes)
+        assertEquals(listOf(tue), groups.first { it.day == "TUE" }.classes)
+        assertEquals(
+            listOf("U001", "U002", "U003"),
+            groups.last().classes.map { it.module },
+        )
+    }
+
+    @Test
+    fun weekGroupsSortWithinDayByParsedStartThenTimeThenModule() {
+        fun klass(module: String, time: String) = TimetableClass(
+            date = "",
+            time = time,
+            room = "",
+            loc = "",
+            module = module,
+            lecturer = "",
+            weekday = "MON",
+        )
+        val state = TimetableUiState(
+            classes = listOf(
+                klass("GGG", "Time unavailable"),
+                klass("DDD", "1:00 PM - 2:00 PM"),
+                klass("beta", "09:00 - 12:00"),
+                klass("ZZZLAST", "9:00 AM - 10:00 AM"),
+                klass("FFF", ""),
+                klass("MMM", "09:00 - 11:00"),
+                klass("CCC", "12:00 PM - 01:00 PM"),
+                klass("EEE", "9:00"),
+                klass("AAA", "09:00 - 10:00"),
+                klass("Alpha", "09:00 - 12:00"),
+                klass("BBB", "10:00 - 11:00"),
+            ),
+        )
+
+        val monday = state.weekGroups.single()
+
+        assertEquals("MON", monday.day)
+        assertEquals(
+            listOf("AAA", "MMM", "Alpha", "beta", "EEE", "ZZZLAST", "BBB", "CCC", "DDD", "FFF", "GGG"),
+            monday.classes.map { it.module },
+        )
+    }
+
+    @Test
+    fun viewModeDefaultsToDayAndPersistsAcrossWeekNavigation() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TimetableViewModel(
+            FakeTimetableRepository(),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+        assertEquals(TimetableViewMode.Day, viewModel.state.value.viewMode)
+
+        viewModel.setViewMode(TimetableViewMode.Week)
+        assertEquals(TimetableViewMode.Week, viewModel.state.value.viewMode)
+
+        viewModel.nextWeek()
+        advanceUntilIdle()
+        assertEquals("2026-12-07", viewModel.state.value.week)
+        assertEquals(TimetableViewMode.Week, viewModel.state.value.viewMode)
+
+        viewModel.previousWeek()
+        advanceUntilIdle()
+        assertEquals("2026-11-30", viewModel.state.value.week)
+        assertEquals(TimetableViewMode.Week, viewModel.state.value.viewMode)
+
+        viewModel.reset()
+        assertEquals(TimetableViewMode.Day, viewModel.state.value.viewMode)
+    }
+
+    @Test
+    fun openAndCloseRoomPreserveWeekViewMode() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val viewModel = TimetableViewModel(
+            FakeTimetableRepository(),
+            fixedClock,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+
+        viewModel.setViewMode(TimetableViewMode.Week)
+        viewModel.openRoom("TEST-ROOM", "MON")
+        advanceUntilIdle()
+
+        assertEquals("TEST-ROOM", viewModel.state.value.room)
+        assertEquals(TimetableViewMode.Week, viewModel.state.value.viewMode)
+
+        viewModel.closeRoom()
+
+        assertNull(viewModel.state.value.room)
+        assertEquals(TimetableViewMode.Week, viewModel.state.value.viewMode)
     }
 }
 

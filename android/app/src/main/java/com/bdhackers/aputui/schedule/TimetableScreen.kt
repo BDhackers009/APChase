@@ -50,6 +50,7 @@ fun TimetableScreen(
     onPreviousWeek: () -> Unit,
     onNextWeek: () -> Unit,
     onSelectDay: (String) -> Unit,
+    onSelectViewMode: (TimetableViewMode) -> Unit = {},
     onOpenRoom: (String, String) -> Unit = { _, _ -> },
     onCloseRoom: () -> Unit = {},
     now: OffsetDateTime = OffsetDateTime.now(ApuZone),
@@ -109,6 +110,24 @@ fun TimetableScreen(
                     modifier = Modifier.weight(1f),
                 )
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BoardAction(
+                    label = "Day",
+                    onClick = { onSelectViewMode(TimetableViewMode.Day) },
+                    variant = BoardActionVariant.Filter,
+                    selected = state.viewMode == TimetableViewMode.Day,
+                )
+                BoardAction(
+                    label = "Week",
+                    onClick = { onSelectViewMode(TimetableViewMode.Week) },
+                    variant = BoardActionVariant.Filter,
+                    selected = state.viewMode == TimetableViewMode.Week,
+                )
+            }
         }
 
         if (state.room != null) {
@@ -126,7 +145,7 @@ fun TimetableScreen(
                     )
                 }
             }
-        } else {
+        } else if (state.viewMode == TimetableViewMode.Day) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -183,6 +202,34 @@ fun TimetableScreen(
                                 is RoomRow.Free -> RoomFreeRow(row)
                             }
                         }
+                    }
+                }
+            }
+        } else if (state.viewMode == TimetableViewMode.Week) {
+            if (!state.loading && state.weekGroups.isEmpty()) {
+                BoardEmpty("No classes for the week of ${weekLabel(state.week)}.")
+            }
+
+            val todayWeekday = now.dayOfWeek.name.take(3)
+            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                state.weekGroups.forEach { group ->
+                    item(key = group.day) {
+                        BoardSection(
+                            title = weekDayFullLabel(group.day),
+                            trailing = if (
+                                group.day == todayWeekday && state.week == state.currentWeek
+                            ) {
+                                "Today"
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                    items(
+                        items = group.classes,
+                        key = { klass -> classKey(klass) },
+                    ) { klass ->
+                        ClassRow(klass = klass, onOpenRoom = onOpenRoom)
                     }
                 }
             }
@@ -287,6 +334,18 @@ private fun weekLabel(week: String): String =
 
 private fun weekShortLabel(week: String): String =
     runCatching { LocalDate.parse(week).format(WeekShortFormat) }.getOrDefault(week)
+
+private fun weekDayFullLabel(day: String): String =
+    when (day.trim().uppercase(Locale.ENGLISH)) {
+        "MON" -> "Monday"
+        "TUE" -> "Tuesday"
+        "WED" -> "Wednesday"
+        "THU" -> "Thursday"
+        "FRI" -> "Friday"
+        "SAT" -> "Saturday"
+        "SUN" -> "Sunday"
+        else -> "Unknown day"
+    }
 
 private fun dayLabel(day: String): String =
     if (day == ALL_DAYS) {
