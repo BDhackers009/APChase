@@ -1,29 +1,6 @@
-[package]
-name = "apu-tui"
-version = "0.1.0"
-edition = "2021"
-
 [workspace]
 members = ["crates/apu-core", "crates/apu-ffi"]
-default-members = [".", "crates/apu-core", "crates/apu-ffi"]
-
-[dependencies]
-apu-core = { path = "crates/apu-core" }
-ratatui = "0.30.2"
-crossterm = "0.29"
-chrono = "0.4"
-dirs = "5"
-anyhow = "1"
-
-[lints.rust]
-unexpected_cfgs = "warn"
-
-[lints.clippy]
-correctness = "deny"
-suspicious = "warn"
-style = "warn"
-complexity = "warn"
-perf = "warn"
+resolver = "2"
 
 [profile.release]
 opt-level = 3

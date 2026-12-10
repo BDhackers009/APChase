@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "APU Companion"
+rootProject.name = "APChase"
 include(":app")
