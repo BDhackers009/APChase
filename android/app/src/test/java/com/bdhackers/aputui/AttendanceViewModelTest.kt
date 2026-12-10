@@ -4,6 +4,9 @@ import com.bdhackers.aputui.attendance.AttendanceRecord
 import com.bdhackers.aputui.attendance.AttendanceSigner
 import com.bdhackers.aputui.attendance.AttendanceSource
 import com.bdhackers.aputui.attendance.AttendanceSummary
+import com.bdhackers.aputui.attendance.SemesterSummary
+import com.bdhackers.aputui.attendance.SubjectSummary
+import com.bdhackers.aputui.attendance.lowestAttendanceStrip
 import com.bdhackers.aputui.attendance.AttendanceViewModel
 import com.bdhackers.aputui.attendance.SignState
 import com.bdhackers.aputui.attendance.buildSummary
@@ -77,6 +80,53 @@ class AttendanceViewModelTest {
         assertFalse(state.loading)
         assertEquals("Couldn't refresh. Showing saved data.", state.error)
     }
+
+@Test
+fun failedRefreshWithCachedBelowHundredDataKeepsStripInputVisible() = runTest {
+    Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+    val source = FakeSource(cached = belowHundredCachedSummary, fail = true)
+    val viewModel = AttendanceViewModel(
+        source,
+        successSigner,
+        signedInSession(),
+        StandardTestDispatcher(testScheduler),
+    )
+
+    advanceUntilIdle()
+
+    val state = viewModel.state.value
+    assertTrue(state.signedIn)
+    assertEquals(belowHundredCachedSummary, state.summary)
+    assertTrue(state.stale)
+    assertTrue(state.offline)
+    val strip = lowestAttendanceStrip(state.summary)
+    assertEquals("2.0", strip?.semester)
+    assertEquals("TEST301", strip?.module)
+    assertEquals(3, strip?.attended)
+    assertEquals(75.0, strip?.exactPercent ?: -1.0, 0.0)
+}
+
+@Test
+fun failedRefreshWithoutAnyCacheLeavesStripInputNull() = runTest {
+    Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+    val source = FakeSource(cached = null, fail = true)
+    val viewModel = AttendanceViewModel(
+        source,
+        successSigner,
+        signedInSession(),
+        StandardTestDispatcher(testScheduler),
+    )
+
+    advanceUntilIdle()
+
+    val state = viewModel.state.value
+    assertTrue(state.signedIn)
+    assertNull(state.summary)
+    assertFalse(state.stale)
+    assertTrue(state.offline)
+    assertFalse(state.loading)
+    assertNull(lowestAttendanceStrip(state.summary))
+}
 
     @Test
     fun zeroTotalClassesGivesNullPercentNotNaN() {
@@ -429,6 +479,33 @@ class AttendanceViewModelTest {
 private fun signedInSession(): AuthSession = AuthSession().apply { signIn("token-test", "user-test") }
 
 private val successSigner = AttendanceSigner { Result.success(com.bdhackers.aputui.attendance.SignResult()) }
+
+private val belowHundredCachedSummary = AttendanceSummary(
+    semesters = listOf(
+        SemesterSummary(
+            semester = "2.0",
+            subjects = listOf(
+                SubjectSummary(
+                    module = "TEST301",
+                    subject = "Synthetic attendance subject",
+                    totalClasses = 4,
+                    absent = 1,
+                    percent = 75,
+                ),
+                SubjectSummary(
+                    module = "TEST302",
+                    subject = "Synthetic perfect subject",
+                    totalClasses = 4,
+                    absent = 0,
+                    percent = 100,
+                ),
+            ),
+            percent = 87.5,
+        ),
+    ),
+    overallPercent = 87.5,
+    fromCache = true,
+)
 
 private val cachedSummary = AttendanceSummary(
     semesters = listOf(com.bdhackers.aputui.attendance.SemesterSummary("1", emptyList(), 80.0)),
