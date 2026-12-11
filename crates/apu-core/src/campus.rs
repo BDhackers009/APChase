@@ -80,18 +80,20 @@ fn parse_hh_mm(value: &str) -> Option<u32> {
 }
 
 fn parse_plain_time(value: &str) -> Option<u32> {
-    let parts: Vec<&str> = value.split_whitespace().collect();
-    if parts.len() != 2 {
+    let mut parts = value.split_whitespace();
+    let time = parts.next()?;
+    let period = parts.next()?;
+    if parts.next().is_some() {
         return None;
     }
-    let mut time_parts = parts[0].split(':');
+    let mut time_parts = time.split(':');
     let mut hour: u32 = time_parts.next()?.parse().ok()?;
     let minute: u32 = time_parts.next()?.parse().ok()?;
     if time_parts.next().is_some() {
         return None;
     }
-    let is_pm = parts[1].eq_ignore_ascii_case("PM");
-    let is_am = parts[1].eq_ignore_ascii_case("AM");
+    let is_pm = period.eq_ignore_ascii_case("PM");
+    let is_am = period.eq_ignore_ascii_case("AM");
     if !is_pm && !is_am {
         return None;
     }
