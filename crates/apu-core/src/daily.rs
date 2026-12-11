@@ -1,5 +1,5 @@
 use apu_core::portal::{ClassRow, Exam};
-use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveTime, TimeZone};
+use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, NaiveTime, TimeZone};
 
 pub struct ApuClock;
 
@@ -18,6 +18,12 @@ impl ApuClock {
             .single()
             .expect("APU local time is unambiguous")
     }
+}
+
+/// Monday of the APU week containing `today`.
+pub(crate) fn monday_of_apu_date(today: NaiveDate) -> NaiveDate {
+    let days_from_monday = today.weekday().num_days_from_monday() as i64;
+    today - Duration::days(days_from_monday)
 }
 
 #[derive(Clone, Debug)]

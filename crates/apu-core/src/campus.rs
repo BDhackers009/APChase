@@ -485,10 +485,7 @@ fn status_score(status: &RoomStatus) -> i32 {
 
 fn is_online_room(room: &str) -> bool {
     let room = room.to_uppercase();
-    room.contains("ONLINE")
-        || room.starts_with("ONL")
-        || room.starts_with("ONLM")
-        || room.contains("VIRTUAL")
+    room.contains("ONLINE") || room.starts_with("ONL") || room.contains("VIRTUAL")
 }
 
 pub(crate) fn parse_weekday(value: &str) -> Option<Weekday> {

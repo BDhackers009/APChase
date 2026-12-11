@@ -1,11 +1,11 @@
 use crate::{
     cache::{is_stale, CacheStore, ExamSnapshot, TimetableSnapshot},
     config::ConfigStore,
-    daily::{build_daily_snapshot, ApuClock, ClassEvent},
+    daily::{build_daily_snapshot, monday_of_apu_date, ApuClock, ClassEvent},
     error::Result,
     portal::{CampusFetchResult, ClassRow, Exam, PortalClient, ProfileData},
 };
-use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate};
+use chrono::{DateTime, Duration, FixedOffset, NaiveDate};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -75,9 +75,8 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(paths: EnginePaths) -> Result<Self> {
-        let portal = PortalClient::new()?;
         #[allow(unused_mut)]
-        let mut portal = portal;
+        let mut portal = PortalClient::new()?;
         // Snapshot plumbing (feature `snapshot-read` only): construction
         // fields win over the persisted EngineConfig mirror, which wins
         // over the env resolution already done in PortalClient::new().
@@ -233,11 +232,6 @@ fn next_class_from_rows(
     now: DateTime<FixedOffset>,
 ) -> Option<ClassEvent> {
     build_daily_snapshot(classes, &[], week, now, Default::default()).next_class
-}
-
-fn monday_of_apu_date(today: NaiveDate) -> NaiveDate {
-    let days_from_monday = today.weekday().num_days_from_monday() as i64;
-    today - Duration::days(days_from_monday)
 }
 
 #[cfg(test)]

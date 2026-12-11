@@ -1,11 +1,11 @@
 use crate::{
     cache::{is_stale, CacheStore, ExamSnapshot, TimetableSnapshot},
-    daily::ApuClock,
+    daily::{monday_of_apu_date, ApuClock},
     error::{CoreError, Result},
 };
 use anyhow::Context;
 use apu_core::config::atomic_write;
-use chrono::{Datelike, Duration, FixedOffset, NaiveDate, Utc};
+use chrono::{FixedOffset, NaiveDate, Utc};
 use reqwest::{
     blocking::{Client, Response},
     header::{
@@ -680,11 +680,6 @@ fn portal_headers() -> HeaderMap {
 fn monday_of_current_week() -> NaiveDate {
     let offset = FixedOffset::east_opt(8 * 3600).expect("UTC+8 is a valid fixed offset");
     monday_of_apu_date(Utc::now().with_timezone(&offset).date_naive())
-}
-
-fn monday_of_apu_date(today: NaiveDate) -> NaiveDate {
-    let days_from_monday = today.weekday().num_days_from_monday() as i64;
-    today - Duration::days(days_from_monday)
 }
 
 fn cleanup_old_caches(cache_dir: &std::path::Path, current_path: &std::path::Path) {
