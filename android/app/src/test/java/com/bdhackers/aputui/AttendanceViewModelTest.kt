@@ -543,6 +543,9 @@ class AttendanceViewModelTest {
         assertNull(session.userId)
         assertFalse(viewModel.state.value.signedIn)
         assertNull(viewModel.state.value.summary)
+        // Auth-exchange failure leaves no stale expiry wording on Attendance;
+        // the Auth screen's own step message is the feedback there.
+        assertNull(viewModel.state.value.error)
         assertEquals(1, source.invalidateCalls)
     }
 

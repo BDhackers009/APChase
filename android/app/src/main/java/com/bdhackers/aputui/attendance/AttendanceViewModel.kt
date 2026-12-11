@@ -92,7 +92,7 @@ class AttendanceViewModel(
      * SSO jar, so the next Sign in can silently re-authenticate. Manual
      * sign-out ([signOut]) still wipes everything.
      */
-    fun clearExpiredSession() = expireSession()
+    fun clearExpiredSession() = expireSession(notice = null)
 
     fun setMockSign(enabled: Boolean) {
         _state.update { it.copy(mockSign = enabled, signState = SignState.Idle, error = null) }
@@ -146,7 +146,10 @@ class AttendanceViewModel(
         load()
     }
 
-    private fun expireSession(signState: SignState = SignState.Idle) {
+    private fun expireSession(
+        signState: SignState = SignState.Idle,
+        notice: String? = SESSION_EXPIRED_MESSAGE,
+    ) {
         sessionEpoch += 1
         loadJob?.cancel()
         signJob?.cancel()
@@ -159,7 +162,8 @@ class AttendanceViewModel(
                 loading = false,
                 stale = false,
                 offline = false,
-                error = SESSION_EXPIRED_MESSAGE,
+                error = notice,
+                otp = "",
                 signState = signState,
             )
         }
