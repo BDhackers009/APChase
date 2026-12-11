@@ -36,12 +36,30 @@ class AuthSession(
         persist()
     }
 
+    /**
+     * Full wipe for an explicit sign-out (manual Sign out or Switch student):
+     * credentials plus the WebView session via [onClear], so the next sign-in
+     * cannot silently re-authenticate as the previous student.
+     */
     fun clear() {
+        clearCredentials()
+        onClear()
+    }
+
+    /**
+     * Expiry wipe: credentials only, deliberately without [onClear]. The token
+     * died server-side, but the WebView SSO cookie jar is preserved so the next
+     * Sign in can silently re-authenticate while the Microsoft session lives.
+     */
+    fun expire() {
+        clearCredentials()
+    }
+
+    private fun clearCredentials() {
         token = null
         apiKey = null
         userId = null
         store.clear()
-        onClear()
     }
 
     private fun persist() {

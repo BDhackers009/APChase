@@ -73,6 +73,24 @@ class AuthSessionTest {
     }
 
     @Test
+    fun expiringWipesCredentialsButKeepsTheWebSession() {
+        var cleared = 0
+        val store = FakeSessionStore()
+        val session = AuthSession(store, onClear = { cleared += 1 })
+        session.signIn("token-test", "user-test")
+        session.setApiKey("key-test")
+
+        session.expire()
+
+        assertNull(store.saved)
+        assertFalse(session.isSignedIn)
+        assertNull(session.token)
+        assertNull(session.apiKey)
+        assertNull(session.userId)
+        assertEquals(0, cleared)
+    }
+
+    @Test
     fun aStoredSessionWithoutATokenIsIgnored() {
         val store = FakeSessionStore(StoredSession("", null, "user-test"))
 

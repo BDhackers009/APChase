@@ -351,7 +351,9 @@ fun AppNavigation(
                                 attendanceViewModel.refresh()
                                 navController.popBackStack()
                             } else {
-                                attendanceViewModel.signOut()
+                                // Failed exchange: drop any just-stored token but keep the
+                                // WebView SSO jar so a retry can silently re-authenticate.
+                                attendanceViewModel.clearExpiredSession()
                                 authError = authFailureText(requireNotNull(exchanged.exceptionOrNull()))
                             }
                             isExchanging = false

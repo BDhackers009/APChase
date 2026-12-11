@@ -87,6 +87,13 @@ class AttendanceViewModel(
         _state.value = AttendanceUiState()
     }
 
+    /**
+     * Drops an expired or failed-exchange session without wiping the WebView
+     * SSO jar, so the next Sign in can silently re-authenticate. Manual
+     * sign-out ([signOut]) still wipes everything.
+     */
+    fun clearExpiredSession() = expireSession()
+
     fun setMockSign(enabled: Boolean) {
         _state.update { it.copy(mockSign = enabled, signState = SignState.Idle, error = null) }
     }
@@ -143,7 +150,7 @@ class AttendanceViewModel(
         sessionEpoch += 1
         loadJob?.cancel()
         signJob?.cancel()
-        session.clear()
+        session.expire()
         source.invalidateSummary()
         _state.update {
             it.copy(

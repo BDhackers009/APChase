@@ -434,6 +434,119 @@ class AttendanceViewModelTest {
     }
 
     @Test
+    fun sessionExpiryOnRefreshPreservesTheWebSession() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        var webClears = 0
+        val session = AuthSession(onClear = { webClears += 1 }).apply {
+            signIn("token-test", "user-test")
+            setApiKey("key-test")
+        }
+        val source = FakeSource(cached = null, failWith = SessionExpiredException())
+        val viewModel = AttendanceViewModel(
+            source,
+            successSigner,
+            session,
+            StandardTestDispatcher(testScheduler),
+        )
+
+        advanceUntilIdle()
+
+        assertEquals(0, webClears)
+        assertFalse(session.isSignedIn)
+        assertNull(session.token)
+        assertNull(session.apiKey)
+        assertNull(session.userId)
+        assertFalse(viewModel.state.value.signedIn)
+        assertNull(viewModel.state.value.summary)
+    }
+
+    @Test
+    fun sessionExpiryOnSignPreservesTheWebSession() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        var webClears = 0
+        val session = AuthSession(onClear = { webClears += 1 }).apply {
+            signIn("token-test", "user-test")
+            setApiKey("key-test")
+        }
+        val signer = AttendanceSigner { Result.failure(SessionExpiredException()) }
+        val viewModel = AttendanceViewModel(
+            successSource,
+            signer,
+            session,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+
+        viewModel.sign("123")
+        advanceUntilIdle()
+
+        assertEquals(0, webClears)
+        assertFalse(session.isSignedIn)
+        assertNull(session.token)
+        assertNull(session.apiKey)
+        assertFalse(viewModel.state.value.signedIn)
+        assertNull(viewModel.state.value.summary)
+    }
+
+    @Test
+    fun signOutClearsTheWebSession() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        var webClears = 0
+        val session = AuthSession(onClear = { webClears += 1 }).apply {
+            signIn("token-test", "user-test")
+            setApiKey("key-test")
+        }
+        val viewModel = AttendanceViewModel(
+            successSource,
+            successSigner,
+            session,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.signedIn)
+
+        viewModel.signOut()
+
+        assertEquals(1, webClears)
+        assertFalse(session.isSignedIn)
+        assertNull(session.token)
+        assertNull(session.apiKey)
+        assertFalse(viewModel.state.value.signedIn)
+        assertNull(viewModel.state.value.summary)
+    }
+
+    @Test
+    fun clearExpiredSessionPreservesTheWebSession() = runTest {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        var webClears = 0
+        val session = AuthSession(onClear = { webClears += 1 }).apply {
+            signIn("token-test", "user-test")
+            setApiKey("key-test")
+        }
+        val source = FakeSource(cached = cachedSummary)
+        val viewModel = AttendanceViewModel(
+            source,
+            successSigner,
+            session,
+            StandardTestDispatcher(testScheduler),
+        )
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.signedIn)
+        assertEquals(freshSummary, viewModel.state.value.summary)
+
+        viewModel.clearExpiredSession()
+
+        assertEquals(0, webClears)
+        assertFalse(session.isSignedIn)
+        assertNull(session.token)
+        assertNull(session.apiKey)
+        assertNull(session.userId)
+        assertFalse(viewModel.state.value.signedIn)
+        assertNull(viewModel.state.value.summary)
+        assertEquals(1, source.invalidateCalls)
+    }
+
+    @Test
     fun restoredSessionShowsAttendanceWithoutSigningIn() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val session = AuthSession(
