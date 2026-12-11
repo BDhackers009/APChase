@@ -39,7 +39,7 @@ private val WEEKDAY_ORDER = listOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SU
 
 enum class TimetableViewMode { Day, Week }
 
-const val UNKNOWN_DAY = "Unknown day"
+private const val UNKNOWN_DAY = "Unknown day"
 
 data class DayGroup(
     val day: String,

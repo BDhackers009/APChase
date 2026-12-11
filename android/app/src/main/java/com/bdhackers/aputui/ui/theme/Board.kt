@@ -118,13 +118,13 @@ val BoardLabel = TextStyle(
     fontWeight = FontWeight.Medium,
 )
 
-val BoardSectionTitle = TextStyle(
+private val BoardSectionTitle = TextStyle(
     fontSize = 15.sp,
     lineHeight = 20.sp,
     fontWeight = FontWeight.SemiBold,
 )
 
-val BoardActionLabel = TextStyle(
+private val BoardActionLabel = TextStyle(
     fontSize = 14.sp,
     lineHeight = 19.sp,
     fontWeight = FontWeight.SemiBold,
@@ -166,7 +166,6 @@ fun BoardHeader(
     note: String,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
-    actionEnabled: Boolean = true,
     onHardRefresh: (() -> Unit)? = null,
 ) {
     val palette = boardPalette()
@@ -216,7 +215,6 @@ fun BoardHeader(
                 label = actionLabel,
                 onClick = onAction,
                 variant = BoardActionVariant.Quiet,
-                enabled = actionEnabled,
             )
         }
     }
@@ -273,7 +271,6 @@ fun BoardRow(
     value: String,
     trailing: String? = null,
     mono: Boolean = false,
-    leadingOnTop: Boolean? = null,
     leadingStyle: TextStyle = BoardLabel,
     leadingColor: Color? = null,
     valueStyle: TextStyle = BoardValue,
@@ -282,7 +279,7 @@ fun BoardRow(
     actions: (@Composable () -> Unit)? = null,
 ) {
     val palette = boardPalette()
-    val stackedLeading = leadingOnTop ?: (LocalDensity.current.fontScale > STACK_ABOVE_FONT_SCALE)
+    val stackedLeading = LocalDensity.current.fontScale > STACK_ABOVE_FONT_SCALE
     Row(
         modifier = modifier
             .fillMaxWidth()

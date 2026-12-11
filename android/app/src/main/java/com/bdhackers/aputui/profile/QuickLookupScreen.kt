@@ -41,7 +41,6 @@ import com.bdhackers.aputui.ui.theme.BoardNotice
 import com.bdhackers.aputui.ui.theme.BoardProgress
 import com.bdhackers.aputui.ui.theme.BoardRule
 import com.bdhackers.aputui.ui.theme.BoardRow
-import com.bdhackers.aputui.ui.theme.BoardRule
 import com.bdhackers.aputui.ui.theme.BoardScreen
 import com.bdhackers.aputui.ui.theme.BoardSection
 import com.bdhackers.aputui.ui.theme.BoardTone

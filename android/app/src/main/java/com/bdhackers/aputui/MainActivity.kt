@@ -6,8 +6,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
 import com.bdhackers.aputui.attendance.AttendanceViewModel
-import com.bdhackers.aputui.navigation.AppNavigation
 import com.bdhackers.aputui.exams.ExamsViewModel
+import com.bdhackers.aputui.navigation.AppNavigation
 import com.bdhackers.aputui.profile.QuickLookupViewModel
 import com.bdhackers.aputui.profile.SharedPreferencesSavedLookupStore
 import com.bdhackers.aputui.profile.ProfileViewModel
@@ -26,8 +26,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val repository = (application as ApuApplication).repository
         val app = application as ApuApplication
+        val repository = app.repository
         val shuttleStopStore = SharedPreferencesShuttleStopStore(applicationContext)
         val profileViewModel = ViewModelProvider(
             this,
