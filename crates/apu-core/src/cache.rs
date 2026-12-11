@@ -124,7 +124,11 @@ fn percent_encode(value: &str) -> String {
             encoded.push(char::from(byte));
         } else {
             // Encoding separators too prevents ambiguous identity boundaries.
-            encoded.push_str(&format!("%{byte:02X}"));
+            // Write the two uppercase hex digits directly: format! would
+            // allocate a temporary String for every non-alphanumeric byte.
+            encoded.push('%');
+            encoded.push(char::from(b"0123456789ABCDEF"[usize::from(byte >> 4)]));
+            encoded.push(char::from(b"0123456789ABCDEF"[usize::from(byte & 0x0f)]));
         }
     }
     encoded
