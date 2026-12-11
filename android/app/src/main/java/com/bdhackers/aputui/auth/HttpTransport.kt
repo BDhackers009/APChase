@@ -14,6 +14,7 @@ interface HttpTransport {
 /** A non-2xx HTTP response. Callers branch on [status], never on the message text. */
 internal class HttpStatusException(val status: Int) : Exception("HTTP $status")
 
+/** [HttpTransport] over [HttpURLConnection]; every request runs on [Dispatchers.IO]. */
 class UrlConnectionTransport : HttpTransport {
     override suspend fun get(url: String, headers: Map<String, String>): String =
         request("GET", url, null, headers)
@@ -28,20 +29,24 @@ class UrlConnectionTransport : HttpTransport {
         headers: Map<String, String>,
     ): String = withContext(Dispatchers.IO) {
         val connection = URL(url).openConnection() as HttpURLConnection
-        connection.requestMethod = method
-        connection.connectTimeout = 20_000
-        connection.readTimeout = 20_000
-        headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }
-        if (body != null) {
-            connection.doOutput = true
-            connection.outputStream.use { stream ->
-                stream.write(body.toByteArray(StandardCharsets.UTF_8))
+        try {
+            connection.requestMethod = method
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 20_000
+            headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }
+            if (body != null) {
+                connection.doOutput = true
+                connection.outputStream.use { stream ->
+                    stream.write(body.toByteArray(StandardCharsets.UTF_8))
+                }
             }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) throw HttpStatusException(status)
+            text
+        } finally {
+            connection.disconnect()
         }
-        val status = connection.responseCode
-        val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-        val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
-        if (status !in 200..299) throw HttpStatusException(status)
-        text
     }
 }

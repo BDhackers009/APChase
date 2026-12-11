@@ -143,7 +143,7 @@ class TodayViewModel(
     }
 
     /** Drops the previous student's day; a new profile reloads it. */
-fun reset() {
+    fun reset() {
         loadJob?.cancel()
         _state.value = TodayUiState(loading = false)
         _shuttleState.value = ShuttleHomeUiState()
@@ -334,7 +334,7 @@ fun reset() {
         private val TIMESTAMP_FORMAT = DateTimeFormatter.ISO_OFFSET_DATE_TIME
         private const val STALE_AFTER_SECONDS = 24 * 60 * 60L
 
-fun factory(
+        fun factory(
             repository: ApuRepository,
             shuttleSource: ShuttleSource? = null,
             shuttleStopStore: ShuttleStopStore? = null,

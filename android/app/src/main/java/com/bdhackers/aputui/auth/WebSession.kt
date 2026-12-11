@@ -28,6 +28,10 @@ object AppWebSession {
 
     private fun clearWebViewData(context: Context) {
         runCatching { WebViewDatabase.getInstance(context).clearFormData() }
-        runCatching { WebView(context).clearCache(true) }
+        runCatching {
+            val webView = WebView(context)
+            webView.clearCache(true)
+            webView.destroy()
+        }
     }
 }

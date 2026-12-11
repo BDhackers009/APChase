@@ -375,6 +375,7 @@ internal fun AuthScreen(
                             }
                         },
                         update = {},
+                        onRelease = { webView -> webView.destroy() },
                     )
                 }
             }

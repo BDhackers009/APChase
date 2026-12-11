@@ -6,6 +6,7 @@ import androidx.core.content.FileProvider
 import java.io.File
 
 object IcsShareHelper {
+    /** Writes [content] as [fileName] and opens a share chooser; false when that fails. */
     fun shareCalendar(context: Context, content: String, fileName: String): Boolean {
         return try {
             val dir = File(context.cacheDir, "apu-exports").apply { mkdirs() }
@@ -26,7 +27,7 @@ object IcsShareHelper {
             }
             context.startActivity(chooser)
             true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
