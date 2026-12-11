@@ -1,3 +1,31 @@
 /target
 *.zip
 /.worktrees/
+
+# --- secrets: never commit ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+local.properties
+google-services.json
+service-account*.json
+apchase-s3.json
+*.secret
+
+# --- build outputs ---
+*.apk
+*.aab
+*.ap_
+*.idsig
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
