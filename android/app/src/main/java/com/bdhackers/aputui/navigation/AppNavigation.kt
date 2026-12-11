@@ -24,6 +24,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -74,6 +76,8 @@ import com.bdhackers.aputui.schedule.TimetableScreen
 import com.bdhackers.aputui.schedule.TimetableViewMode
 import com.bdhackers.aputui.schedule.ShuttleStopStore
 import com.bdhackers.aputui.schedule.TimetableViewModel
+import com.bdhackers.aputui.updates.UpdateController
+import com.bdhackers.aputui.updates.UpdateInstaller
 import com.bdhackers.aputui.today.TodayScreen
 import com.bdhackers.aputui.today.TodayViewModel
 import com.bdhackers.aputui.ui.theme.BoardBody
@@ -127,6 +131,7 @@ fun AppNavigation(
     authApi: AuthApi,
     studentLookupViewModel: QuickLookupViewModel,
     shuttleStopStore: ShuttleStopStore,
+    updateController: UpdateController,
 ) {
     val state by profileViewModel.state.collectAsStateWithLifecycle()
     val navController = rememberNavController()
@@ -263,6 +268,15 @@ fun AppNavigation(
             }
             composable(Route.Profile) {
                 val context = LocalContext.current
+                val updateState by updateController.state.collectAsStateWithLifecycle()
+                var installPermissionTick by remember { mutableIntStateOf(0) }
+                LifecycleResumeEffect(Unit) {
+                    installPermissionTick += 1
+                    onPauseOrDispose { }
+                }
+                val canInstallUpdates = remember(installPermissionTick) {
+                    UpdateInstaller.canInstall(context)
+                }
                 ProfileScreen(
                     state = state,
                     onLookupIntake = { intake ->
@@ -296,6 +310,20 @@ fun AppNavigation(
                     },
                     onRetry = profileViewModel::retryLoad,
                     onDialEmergency = { display -> EmergencyDialHelper.dial(context, display) },
+                    updateState = updateState,
+                    updatesEnabled = updateController.updatesEnabled,
+                    canInstallUpdates = canInstallUpdates,
+                    onCheckForUpdate = updateController::checkManual,
+                    onDownloadUpdate = updateController::download,
+                    onDismissUpdate = updateController::dismiss,
+                    onInstallUpdate = { file ->
+                        if (UpdateInstaller.install(context, file)) {
+                            updateController.resetAfterInstallAttempt()
+                        }
+                    },
+                    onOpenUnknownSourcesSettings = {
+                        UpdateInstaller.openUnknownSourcesSettings(context)
+                    },
                 )
             }
             composable(Route.Attendance) {

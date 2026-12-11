@@ -24,8 +24,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.bdhackers.aputui.BuildConfig
+import com.bdhackers.aputui.updates.UpdateFailureKind
+import com.bdhackers.aputui.updates.UpdateUiState
 import com.bdhackers.aputui.ui.theme.BoardAction
 import com.bdhackers.aputui.ui.theme.BoardActionVariant
+import com.bdhackers.aputui.ui.theme.BoardBody
 import com.bdhackers.aputui.ui.theme.BoardEmpty
 import com.bdhackers.aputui.ui.theme.BoardHeader
 import com.bdhackers.aputui.ui.theme.BoardNotice
@@ -36,6 +40,7 @@ import com.bdhackers.aputui.ui.theme.BoardSection
 import com.bdhackers.aputui.ui.theme.BoardTone
 import com.bdhackers.aputui.ui.theme.BoardValue
 import com.bdhackers.aputui.ui.theme.boardPalette
+import java.io.File
 
 @Composable
 fun ProfileScreen(
@@ -45,6 +50,14 @@ fun ProfileScreen(
     onSwitchStudent: () -> Unit,
     onRetry: () -> Unit,
     onDialEmergency: (String) -> Boolean = { false },
+    updateState: UpdateUiState = UpdateUiState.Idle,
+    updatesEnabled: Boolean = BuildConfig.UPDATE_CHECKS_ENABLED,
+    canInstallUpdates: Boolean = true,
+    onCheckForUpdate: () -> Unit = {},
+    onDownloadUpdate: () -> Unit = {},
+    onDismissUpdate: () -> Unit = {},
+    onInstallUpdate: (File) -> Unit = {},
+    onOpenUnknownSourcesSettings: () -> Unit = {},
 ) {
     val palette = boardPalette()
     var confirmingSwitch by remember { mutableStateOf(false) }
@@ -111,6 +124,85 @@ fun ProfileScreen(
                         BoardRow(leading = entry.label, value = entry.displayNumber, footerText = entry.hours)
                     }
                 }
+                if (updatesEnabled) {
+                    BoardSection(title = "App update")
+                    when (val update = updateState) {
+                        UpdateUiState.Idle -> {
+                            BoardAction(label = "Check for updates", onClick = onCheckForUpdate)
+                        }
+                        is UpdateUiState.Checking -> {
+                            BoardAction(
+                                label = "Check for updates",
+                                onClick = onCheckForUpdate,
+                                loading = true,
+                            )
+                        }
+                        UpdateUiState.UpToDate -> {
+                            Text(
+                                text = "You're up to date.",
+                                style = BoardBody,
+                                color = palette.ink,
+                            )
+                            BoardAction(label = "Check for updates", onClick = onCheckForUpdate)
+                        }
+                        is UpdateUiState.Available -> {
+                            Text(
+                                text = "Update available: " + update.manifest.versionName,
+                                style = BoardBody,
+                                color = palette.ink,
+                            )
+                            BoardAction(
+                                label = "Download",
+                                onClick = onDownloadUpdate,
+                                modifier = Modifier.fillMaxWidth(),
+                                variant = BoardActionVariant.Primary,
+                            )
+                            BoardAction(label = "Not now", onClick = onDismissUpdate)
+                        }
+                        is UpdateUiState.Downloading -> {
+                            val pct = if (update.totalBytes > 0L) {
+                                update.downloadedBytes * 100L / update.totalBytes
+                            } else {
+                                0L
+                            }
+                            Text(
+                                text = "Downloading\u2026 " + pct + "%",
+                                style = BoardBody,
+                                color = palette.ink,
+                            )
+                        }
+                        is UpdateUiState.ReadyToInstall -> {
+                            Text(
+                                text = "Update " + update.manifest.versionName + " downloaded.",
+                                style = BoardBody,
+                                color = palette.ink,
+                            )
+                            BoardAction(
+                                label = "Install",
+                                onClick = { onInstallUpdate(update.file) },
+                                modifier = Modifier.fillMaxWidth(),
+                                variant = BoardActionVariant.Primary,
+                            )
+                            if (!canInstallUpdates) {
+                                BoardNotice(
+                                    message = INSTALL_PERMISSION_NOTICE,
+                                    tone = BoardTone.Alert,
+                                )
+                                BoardAction(label = "Open settings", onClick = onOpenUnknownSourcesSettings)
+                            }
+                        }
+                        is UpdateUiState.Failed -> {
+                            BoardNotice(
+                                message = when (update.kind) {
+                                    UpdateFailureKind.Check -> CHECK_FAILURE_TEXT
+                                    UpdateFailureKind.Download -> DOWNLOAD_FAILURE_TEXT
+                                },
+                                tone = BoardTone.Alert,
+                            )
+                            BoardAction(label = "Check for updates", onClick = onCheckForUpdate)
+                        }
+                    }
+                }
                 BoardSection(title = "Available intakes", trailing = "${state.availableIntakes.size}")
             }
         }
@@ -130,6 +222,13 @@ fun ProfileScreen(
         }
     }
 }
+
+private const val INSTALL_PERMISSION_NOTICE =
+    "Allow installs from APChase in system settings, then try again."
+
+private const val CHECK_FAILURE_TEXT = "Could not check for updates. Try again."
+
+private const val DOWNLOAD_FAILURE_TEXT = "Update download failed. Try again."
 
 private const val SWITCH_EXPLANATION =
     "Switching clears your saved TP, intake and group, the APU sign-in and the saved attendance on this device."

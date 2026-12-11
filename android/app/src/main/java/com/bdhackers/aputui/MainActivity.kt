@@ -16,6 +16,11 @@ import com.bdhackers.aputui.schedule.SharedPreferencesShuttleStopStore
 import com.bdhackers.aputui.schedule.TimetableViewModel
 import com.bdhackers.aputui.today.TodayViewModel
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
+import com.bdhackers.aputui.updates.HttpManifestFetcher
+import com.bdhackers.aputui.updates.HttpUpdateDownloader
+import com.bdhackers.aputui.updates.SharedPreferencesUpdateStore
+import com.bdhackers.aputui.updates.UpdateController
+import java.io.File
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +57,17 @@ class MainActivity : ComponentActivity() {
             this,
             QuickLookupViewModel.factory(repository, SharedPreferencesSavedLookupStore(applicationContext)),
         )[QuickLookupViewModel::class.java]
+        val updateController = ViewModelProvider(
+            this,
+            UpdateController.factory(
+                store = SharedPreferencesUpdateStore(applicationContext),
+                manifestFetcher = HttpManifestFetcher(),
+                downloader = HttpUpdateDownloader(),
+                updateDir = File(applicationContext.cacheDir, "updates"),
+            ),
+        )[UpdateController::class.java]
+        // Off the critical path: throttled, async on IO, guarded once per process.
+        updateController.checkOnLaunch()
         setContent {
             ApuCompanionTheme {
                 AppNavigation(
@@ -64,6 +80,7 @@ class MainActivity : ComponentActivity() {
                     app.authApi,
                     studentLookupViewModel,
                     shuttleStopStore,
+                    updateController,
                 )
             }
         }

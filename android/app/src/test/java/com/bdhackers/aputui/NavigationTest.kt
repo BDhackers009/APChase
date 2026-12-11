@@ -51,6 +51,11 @@ import com.bdhackers.aputui.schedule.TimetableViewModel
 import com.bdhackers.aputui.schedule.ShuttleStopStore
 import com.bdhackers.aputui.today.TodayViewModel
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
+import com.bdhackers.aputui.updates.ManifestFetcher
+import com.bdhackers.aputui.updates.SharedPreferencesUpdateStore
+import com.bdhackers.aputui.updates.UpdateController
+import com.bdhackers.aputui.updates.UpdateDownloader
+import java.io.File
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -147,6 +152,25 @@ shuttleStopStore = object : ShuttleStopStore {
                         override fun save(stop: String) = Unit
                         override fun clear() = Unit
                     },
+                    updateController = UpdateController(
+                        store = SharedPreferencesUpdateStore(
+                            androidx.test.core.app.ApplicationProvider.getApplicationContext(),
+                        ),
+                        manifestFetcher = ManifestFetcher {
+                            error("navigation test must not hit the network")
+                        },
+                        downloader = object : UpdateDownloader {
+                            override fun download(
+                                url: String,
+                                expectedSize: Long,
+                                expectedSha256: String,
+                                destFile: File,
+                                onProgress: (Long) -> Unit,
+                            ): Boolean = false
+                        },
+                        updateDir = File("build/update-navigation-test"),
+                        updatesEnabled = false,
+                    ),
                 )
             }
         }
