@@ -13,6 +13,8 @@ use reqwest::{
     },
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+#[cfg(feature = "snapshot-read")]
+use std::{collections::HashMap, sync::Mutex};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -119,6 +121,14 @@ pub struct PortalClient {
     retry_policy: RetryPolicy,
     timetable_endpoint: String,
     exams_endpoint: String,
+    #[cfg(feature = "snapshot-read")]
+    snapshot_base_url: Option<String>,
+    #[cfg(feature = "snapshot-read")]
+    snapshot_pointer_cache: Mutex<HashMap<(String, String), crate::snapshot::PointerCacheEntry>>,
+    #[cfg(feature = "snapshot-read")]
+    pub(crate) pointer_ttl: StdDuration,
+    #[cfg(feature = "snapshot-read")]
+    snapshot_cache_dir: Option<PathBuf>,
 }
 
 impl PortalClient {
@@ -127,11 +137,42 @@ impl PortalClient {
             .timeout(StdDuration::from_secs(15))
             .build()
             .map_err(|_| CoreError::Network)?;
-        Ok(Self::with_endpoints(
-            client,
-            TIMETABLE_ENDPOINT,
-            EXAMS_ENDPOINT,
-        ))
+        #[allow(unused_mut)]
+        let mut portal = Self::with_endpoints(client, TIMETABLE_ENDPOINT, EXAMS_ENDPOINT);
+        // Snapshot config resolution (feature `snapshot-read` only): the
+        // APU_SNAPSHOT_BASE_URL env var is read ONCE here, at construction.
+        // Absent/empty means disabled. An explicit builder call
+        // (`with_snapshot_base_url`) applied afterwards always wins.
+        #[cfg(feature = "snapshot-read")]
+        {
+            portal.snapshot_base_url = snapshot_base_url_from_env();
+        }
+        Ok(portal)
+    }
+
+    /// Constructs a client (real portal endpoints) with the snapshot read
+    /// path explicitly pointed at `base_url`. Overrides any env config.
+    #[cfg(feature = "snapshot-read")]
+    pub fn new_with_snapshot_base_url(base_url: impl Into<String>) -> Result<Self> {
+        Ok(Self::new()?.with_snapshot_base_url(base_url))
+    }
+
+    /// Enables (or, with an empty string, disables) the snapshot read path
+    /// for this client. Explicit parameter always wins over the
+    /// construction-time env resolution in `new()`.
+    #[cfg(feature = "snapshot-read")]
+    pub fn with_snapshot_base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.snapshot_base_url = normalize_snapshot_base_url(&base_url.into());
+        self
+    }
+
+    /// Sets the root directory for the raw slice disk cache
+    /// (`snapshots/{hash}.json` under it). Defaults to the shared
+    /// `dirs::cache_dir()/apu-tui` used by the campus cache.
+    #[cfg(feature = "snapshot-read")]
+    pub fn with_snapshot_cache_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.snapshot_cache_dir = Some(dir.into());
+        self
     }
 
     pub(crate) fn with_endpoints(
@@ -144,6 +185,14 @@ impl PortalClient {
             retry_policy: RetryPolicy::default(),
             timetable_endpoint: timetable_endpoint.into(),
             exams_endpoint: exams_endpoint.into(),
+            #[cfg(feature = "snapshot-read")]
+            snapshot_base_url: None,
+            #[cfg(feature = "snapshot-read")]
+            snapshot_pointer_cache: Mutex::new(HashMap::new()),
+            #[cfg(feature = "snapshot-read")]
+            pointer_ttl: crate::snapshot::DEFAULT_POINTER_TTL,
+            #[cfg(feature = "snapshot-read")]
+            snapshot_cache_dir: None,
         }
     }
 
@@ -170,6 +219,13 @@ impl PortalClient {
     }
 
     pub fn timetable(&self, intake: &str, group: &str, week: &str) -> Result<Vec<ClassRow>> {
+        // Snapshot read path (feature `snapshot-read`, opt-in per client):
+        // validated snapshot classes win; ANY snapshot failure silently
+        // falls through to the timetable-print fetch below, unchanged.
+        #[cfg(feature = "snapshot-read")]
+        if let Some(classes) = self.snapshot_classes(intake, group, week) {
+            return Ok(classes);
+        }
         let url = format!(
             "{}?Week={week}&Intake={intake}&Intake_Group={group}&print_request=print_tt",
             self.timetable_endpoint
@@ -180,6 +236,36 @@ impl PortalClient {
             .map_err(|_| CoreError::Network)?;
         let html = response.text().map_err(|_| CoreError::Network)?;
         parse_timetable_html(&html)
+    }
+
+    /// Tries the snapshot bucket for this (intake, group, week). Returns
+    /// `None` on every failure mode (see `crate::snapshot`); the caller
+    /// then runs the existing timetable-print path untouched.
+    #[cfg(feature = "snapshot-read")]
+    fn snapshot_classes(&self, intake: &str, group: &str, week: &str) -> Option<Vec<ClassRow>> {
+        let base_url = self.snapshot_base_url.as_deref()?;
+        let requested_monday =
+            crate::snapshot::monday_of(crate::snapshot::parse_strict_date(week)?);
+        let http = ReqwestSnapshotHttp {
+            client: &self.client,
+            policy: &self.retry_policy,
+        };
+        let cache_dir = self.snapshot_cache_dir.clone().unwrap_or_else(|| {
+            dirs::cache_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("apu-tui")
+        });
+        let cache = crate::snapshot::DiskSliceCache::new(cache_dir);
+        crate::snapshot::fetch_snapshot_classes(crate::snapshot::SnapshotFetch {
+            http: &http,
+            base_url,
+            slice_cache: &cache,
+            pointer_cache: &self.snapshot_pointer_cache,
+            pointer_ttl: self.pointer_ttl,
+            intake,
+            group,
+            requested_monday,
+        })
     }
 
     /// Reads the durable timetable snapshot without contacting the portal.
@@ -345,6 +431,66 @@ impl PortalClient {
     }
 }
 
+#[cfg(feature = "snapshot-read")]
+fn normalize_snapshot_base_url(value: &str) -> Option<String> {
+    let trimmed = value.trim().trim_end_matches('/');
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+#[cfg(feature = "snapshot-read")]
+fn snapshot_base_url_from_env() -> Option<String> {
+    std::env::var(crate::snapshot::SNAPSHOT_BASE_URL_ENV)
+        .ok()
+        .and_then(|value| normalize_snapshot_base_url(&value))
+}
+
+/// Production SnapshotHttp: the portal's existing blocking reqwest
+/// client and retry policy (`get_with_retry` retries 5xx/transient
+/// errors only; 404/429/other 4xx return immediately as a status the
+/// snapshot reader treats as a fallback signal).
+#[cfg(feature = "snapshot-read")]
+struct ReqwestSnapshotHttp<'a> {
+    client: &'a Client,
+    policy: &'a RetryPolicy,
+}
+
+#[cfg(feature = "snapshot-read")]
+impl crate::snapshot::SnapshotHttp for ReqwestSnapshotHttp<'_> {
+    fn get(
+        &self,
+        url: &str,
+        if_none_match: Option<&str>,
+        max_body_bytes: usize,
+    ) -> Option<crate::snapshot::HttpResponse> {
+        let mut headers = portal_headers();
+        if let Some(etag) = if_none_match {
+            if let Ok(value) = HeaderValue::from_str(etag) {
+                headers.insert(reqwest::header::IF_NONE_MATCH, value);
+            }
+        }
+        let response = get_with_retry(self.client, url, &headers, self.policy).ok()?;
+        let status = response.status().as_u16();
+        let etag = response
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        if status != 200 && status != 304 {
+            return Some(crate::snapshot::HttpResponse {
+                status,
+                etag,
+                body: Vec::new(),
+            });
+        }
+        if let Some(content_length) = response.content_length() {
+            if content_length > max_body_bytes as u64 {
+                return None;
+            }
+        }
+        let body = response.bytes().ok()?.to_vec();
+        Some(crate::snapshot::HttpResponse { status, etag, body })
+    }
+}
 fn portal_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
@@ -888,20 +1034,29 @@ mod tests {
 
     #[test]
     fn campus_record_without_attributable_room_or_day_fails_closed() {
-        assert!(super::parse_campus_json(r#"[{"ROOM":505,"DAY":"MON","TIME_FROM":"09:00 AM"}]"#).is_err());
-        assert!(super::parse_campus_json(r#"[{"ROOM":"E-05-02","DAY":1,"TIME_FROM":"09:00 AM"}]"#).is_err());
+        assert!(
+            super::parse_campus_json(r#"[{"ROOM":505,"DAY":"MON","TIME_FROM":"09:00 AM"}]"#)
+                .is_err()
+        );
+        assert!(
+            super::parse_campus_json(r#"[{"ROOM":"E-05-02","DAY":1,"TIME_FROM":"09:00 AM"}]"#)
+                .is_err()
+        );
         assert!(super::parse_campus_json(r#"["oops"]"#).is_err());
         // Type-valid but semantically unattributable records also fail closed:
         // CampusIndex would silently skip them and the room could read vacant.
         assert!(super::parse_campus_json(
             r#"[{"ROOM":"E-05-02","DAY":"FUNDAY","TIME_FROM":"09:00 AM","TIME_TO":"10:00 AM"}]"#
-        ).is_err());
+        )
+        .is_err());
         assert!(super::parse_campus_json(
             r#"[{"ROOM":"","DAY":"MON","TIME_FROM":"09:00 AM","TIME_TO":"10:00 AM"}]"#
-        ).is_err());
+        )
+        .is_err());
         assert!(super::parse_campus_json(
             r#"[{"ROOM":"E-05-02","TIME_FROM":"09:00 AM","TIME_TO":"10:00 AM"}]"#
-        ).is_err());
+        )
+        .is_err());
     }
 
     #[test]

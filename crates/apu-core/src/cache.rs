@@ -62,6 +62,16 @@ impl CacheStore {
         ))
     }
 
+    #[cfg(feature = "snapshot-read")]
+    /// Raw slice-byte cache path for one content hash:
+    /// `snapshots/{hash}.json` under the cache dir. The hash is validated
+    /// (64 lowercase hex) by the snapshot reader before use.
+    pub(crate) fn snapshot_slice_path(&self, hash: &str) -> PathBuf {
+        self.cache_dir
+            .join("snapshots")
+            .join(format!("{hash}.json"))
+    }
+
     pub(crate) fn exams_path(&self, intake: &str) -> PathBuf {
         self.cache_dir.join(format!(
             "exams-v{CACHE_VERSION}-{}.json",

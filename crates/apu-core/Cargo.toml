@@ -3,7 +3,15 @@ name = "apu-core"
 version = "0.1.0"
 edition = "2021"
 
+[features]
+default = []
+# Opt-in client read path for immutable per-intake timetable snapshot
+# objects (see src/snapshot.rs and README-snapshot.md). Default OFF:
+# Android/desktop builds without the feature are byte-for-byte unchanged.
+snapshot-read = ["dep:sha2"]
+
 [dependencies]
+sha2 = { version = "0.10", optional = true }
 reqwest = { version = "0.12", features = ["blocking", "json", "rustls-tls"], default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

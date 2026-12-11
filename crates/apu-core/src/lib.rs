@@ -7,6 +7,8 @@ pub mod daily;
 pub mod engine;
 pub mod error;
 pub mod portal;
+#[cfg(feature = "snapshot-read")]
+pub(crate) mod snapshot;
 
 pub use cache::{CacheStore, ExamSnapshot, TimetableSnapshot};
 pub use campus::{BlockFilter, CampusIndex, DurationFilter, RoomAvailability, RoomStatus};
