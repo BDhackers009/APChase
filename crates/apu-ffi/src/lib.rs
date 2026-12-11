@@ -31,6 +31,8 @@ pub struct EngineConfig {
     pub intake: String,
     pub group: String,
     pub available_intakes: Vec<String>,
+    pub snapshot_base_url: Option<String>,
+    pub snapshot_cache_dir: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,12 +210,19 @@ pub struct ApuEngine {
 }
 
 impl ApuEngine {
-    pub fn new(config_dir: String, cache_dir: String) -> Result<Self, Arc<EngineError>> {
+    pub fn new(
+        config_dir: String,
+        cache_dir: String,
+        snapshot_base_url: Option<String>,
+        snapshot_cache_dir: Option<String>,
+    ) -> Result<Self, Arc<EngineError>> {
         catch_ffi(
             || {
                 let engine = Engine::new(EnginePaths {
                     config_path: PathBuf::from(config_dir).join("config.json"),
                     cache_dir: PathBuf::from(cache_dir),
+                    snapshot_base_url,
+                    snapshot_cache_dir: snapshot_cache_dir.map(PathBuf::from),
                 })
                 .map_err(|error| Arc::new(EngineError::from(error)))?;
                 Ok(Self {
@@ -489,6 +498,8 @@ impl From<CoreConfig> for EngineConfig {
             intake: config.intake,
             group: config.group,
             available_intakes: config.available_intakes,
+            snapshot_base_url: config.snapshot_base_url,
+            snapshot_cache_dir: config.snapshot_cache_dir,
         }
     }
 }
@@ -500,6 +511,8 @@ impl From<EngineConfig> for CoreConfig {
             intake: config.intake,
             group: config.group,
             available_intakes: config.available_intakes,
+            snapshot_base_url: config.snapshot_base_url,
+            snapshot_cache_dir: config.snapshot_cache_dir,
         }
     }
 }
@@ -725,6 +738,13 @@ mod tests {
         time::{SystemTime, UNIX_EPOCH},
     };
 
+    fn create_test_engine(
+        config_dir: String,
+        cache_dir: String,
+    ) -> Result<ApuEngine, Arc<EngineError>> {
+        ApuEngine::new(config_dir, cache_dir, None, None)
+    }
+
     struct TestDir(std::path::PathBuf);
 
     impl TestDir {
@@ -755,7 +775,7 @@ mod tests {
         let dir = TestDir::new();
         let config_dir = dir.0.join("config");
         let cache_dir = dir.0.join("cache");
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             config_dir.to_string_lossy().into_owned(),
             cache_dir.to_string_lossy().into_owned(),
         )
@@ -765,6 +785,8 @@ mod tests {
             intake: "INTAKE-A".into(),
             group: "GROUP-A".into(),
             available_intakes: vec!["INTAKE-A".into(), "INTAKE-B".into()],
+            snapshot_base_url: Some("https://snapshot.example.invalid".into()),
+            snapshot_cache_dir: Some("cache-dir/snapshots".into()),
         };
 
         engine.save_config(config.clone()).expect("save config");
@@ -776,7 +798,7 @@ mod tests {
     #[test]
     fn shutdown_marks_the_engine_closed_for_every_later_call() {
         let dir = TestDir::new();
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             dir.0.join("config").to_string_lossy().into_owned(),
             dir.0.join("cache").to_string_lossy().into_owned(),
         )
@@ -799,7 +821,7 @@ mod tests {
     #[test]
     fn caught_panic_fails_closed_and_shutdown_remains_reliable() {
         let dir = TestDir::new();
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             dir.0.join("config").to_string_lossy().into_owned(),
             dir.0.join("cache").to_string_lossy().into_owned(),
         )
@@ -828,7 +850,7 @@ mod tests {
     #[test]
     fn poisoned_engine_mutex_fails_closed_instead_of_unknown() {
         let dir = TestDir::new();
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             dir.0.join("config").to_string_lossy().into_owned(),
             dir.0.join("cache").to_string_lossy().into_owned(),
         )
@@ -895,7 +917,7 @@ mod tests {
         let config_dir = dir.0.join("config");
         let cache_dir = dir.0.join("cache");
         fs::create_dir_all(&config_dir).expect("create config directory");
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             config_dir.to_string_lossy().into_owned(),
             cache_dir.to_string_lossy().into_owned(),
         )
@@ -933,7 +955,7 @@ mod tests {
             ),
         )
         .expect("write exam cache");
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             dir.0.join("config").to_string_lossy().into_owned(),
             cache_dir.to_string_lossy().into_owned(),
         )
@@ -968,7 +990,7 @@ mod tests {
             r#"{"version":1,"fetched_at":"2026-11-24T01:00:00+08:00","data":[{"since":"2026-12-01T01:00:00Z","until":"2026-12-01T03:00:00+08:00"},{"since":"TBA","until":"not-a-timestamp"}]}"#,
         )
         .expect("write exam cache");
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             dir.0.join("config").to_string_lossy().into_owned(),
             cache_dir.to_string_lossy().into_owned(),
         )
@@ -1006,7 +1028,7 @@ mod tests {
     #[test]
     fn daily_snapshot_maps_dates_and_preserves_unknown_freshness() {
         let dir = TestDir::new();
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             dir.0.join("config").to_string_lossy().into_owned(),
             dir.0.join("cache").to_string_lossy().into_owned(),
         )
@@ -1058,7 +1080,7 @@ mod tests {
     #[test]
     fn invalid_ffi_dates_return_parse_errors() {
         let dir = TestDir::new();
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             dir.0.join("config").to_string_lossy().into_owned(),
             dir.0.join("cache").to_string_lossy().into_owned(),
         )
@@ -1094,7 +1116,7 @@ mod tests {
             ]"#,
         )
         .expect("write campus cache");
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             dir.0.join("config").to_string_lossy().into_owned(),
             cache_dir.to_string_lossy().into_owned(),
         )
@@ -1133,7 +1155,7 @@ mod tests {
             ]"#,
         )
         .expect("write campus cache");
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             dir.0.join("config").to_string_lossy().into_owned(),
             cache_dir.to_string_lossy().into_owned(),
         )
@@ -1183,7 +1205,7 @@ mod tests {
             r#"{"version":1,"fetched_at":"2026-11-23T08:00:00+08:00","data":[{"date":"Mon, 23-Nov-2026","time":"10:00 - 11:00","room":"E-05-01","loc":"APU","module":"TEST101","lecturer":"Synthetic Lecturer","weekday":"Mon"}]}"#,
         )
         .expect("write timetable cache");
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             dir.0.join("config").to_string_lossy().into_owned(),
             cache_dir.to_string_lossy().into_owned(),
         )
@@ -1194,6 +1216,8 @@ mod tests {
                 intake: "INTAKE-A".into(),
                 group: "GROUP-A".into(),
                 available_intakes: vec!["INTAKE-A".into()],
+                snapshot_base_url: None,
+                snapshot_cache_dir: None,
             })
             .expect("save config");
 
@@ -1209,7 +1233,7 @@ mod tests {
     #[test]
     fn invalid_room_filters_return_parse_errors() {
         let dir = TestDir::new();
-        let engine = ApuEngine::new(
+        let engine = create_test_engine(
             dir.0.join("config").to_string_lossy().into_owned(),
             dir.0.join("cache").to_string_lossy().into_owned(),
         )

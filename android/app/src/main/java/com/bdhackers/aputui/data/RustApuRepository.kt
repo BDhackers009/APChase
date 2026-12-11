@@ -168,7 +168,12 @@ class RustApuRepository internal constructor(
                 configDir = File(appContext.noBackupFilesDir, "apu-tui"),
                 cacheDir = File(appContext.cacheDir, "apu-tui"),
                 engineFactory = { configPath, cachePath ->
-                    ApuEngineOperations(ApuEngine(configPath, cachePath))
+                    // Snapshot plumbing only: base URL null keeps snapshot reads
+                    // disabled (the snapshot-read feature also stays OFF in the
+                    // Android build by default), and the snapshot slice-cache dir
+                    // is the app cache dir already derived above, so slices would
+                    // live under that dir at snapshots/{hash}.json.
+                    ApuEngineOperations(ApuEngine(configPath, cachePath, null, cachePath))
                 },
                 dispatcher = Dispatchers.IO.limitedParallelism(2),
             )

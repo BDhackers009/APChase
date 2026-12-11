@@ -18,6 +18,16 @@ pub struct Config {
     pub group: String,
     #[serde(default)]
     pub available_intakes: Vec<String>,
+    /// Optional snapshot bucket base URL (persisted mirror of the engine
+    /// construction snapshot config; see EnginePaths). None = disabled.
+    /// Skipped when serializing so configs without snapshot settings keep
+    /// their exact previous JSON shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_base_url: Option<String>,
+    /// Optional snapshot slice-cache directory (persisted mirror, as
+    /// above). None = the default cache dir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_cache_dir: Option<String>,
 }
 
 #[derive(Clone, Debug)]

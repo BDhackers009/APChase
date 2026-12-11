@@ -7,6 +7,14 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Forwards to apu-core. Default OFF everywhere (including Android builds
+# unless explicitly requested with --features snapshot-read or the
+# build-android.ps1 -SnapshotRead switch). The UniFFI snapshot surface
+# (constructor params + EngineConfig fields) is unconditional; only the
+# apu-core reader is gated.
+snapshot-read = ["apu-core/snapshot-read"]
+
 [dependencies]
 apu-core = { path = "../apu-core" }
 chrono = "0.4"

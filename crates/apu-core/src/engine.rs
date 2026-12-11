@@ -11,10 +11,34 @@ use std::{
     sync::Arc,
 };
 
+/// Construction-time paths and snapshot plumbing for `Engine::new`.
+///
+/// The snapshot fields are additive and default to disabled (`None`):
+/// `snapshot_base_url = None` means no snapshot reads even when the
+/// `snapshot-read` feature is compiled in, and `snapshot_cache_dir`
+/// falls back to the PortalClient default (`dirs::cache_dir()/apu-tui`,
+/// i.e. slices at `snapshots/{hash}.json` under it). Without the
+/// `snapshot-read` feature the fields are accepted and ignored — the
+/// snapshot code is not compiled in at all, so feature-off builds behave
+/// exactly as before.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnginePaths {
     pub config_path: PathBuf,
     pub cache_dir: PathBuf,
+    pub snapshot_base_url: Option<String>,
+    pub snapshot_cache_dir: Option<PathBuf>,
+}
+
+impl EnginePaths {
+    /// Paths with snapshot reads disabled (the previous behaviour).
+    pub fn new(config_path: impl Into<PathBuf>, cache_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            config_path: config_path.into(),
+            cache_dir: cache_dir.into(),
+            snapshot_base_url: None,
+            snapshot_cache_dir: None,
+        }
+    }
 }
 
 pub(crate) trait PortalSource: Send + Sync {
@@ -52,6 +76,31 @@ pub struct Engine {
 impl Engine {
     pub fn new(paths: EnginePaths) -> Result<Self> {
         let portal = PortalClient::new()?;
+        #[allow(unused_mut)]
+        let mut portal = portal;
+        // Snapshot plumbing (feature `snapshot-read` only): construction
+        // fields win over the persisted EngineConfig mirror, which wins
+        // over the env resolution already done in PortalClient::new().
+        // Without the feature both field sets are ignored and nothing
+        // here is compiled in.
+        #[cfg(feature = "snapshot-read")]
+        {
+            let persisted = ConfigStore::new(paths.config_path.clone()).load();
+            let base_url = paths
+                .snapshot_base_url
+                .clone()
+                .or(persisted.snapshot_base_url);
+            if let Some(base_url) = base_url {
+                portal = portal.with_snapshot_base_url(base_url);
+            }
+            let cache_dir = paths
+                .snapshot_cache_dir
+                .clone()
+                .or_else(|| persisted.snapshot_cache_dir.map(PathBuf::from));
+            if let Some(cache_dir) = cache_dir {
+                portal = portal.with_snapshot_cache_dir(cache_dir);
+            }
+        }
         Ok(Self::with_source(paths, portal))
     }
 
@@ -354,6 +403,8 @@ mod tests {
             EnginePaths {
                 config_path: self.0.join("config.json"),
                 cache_dir: self.0.join("cache"),
+                snapshot_base_url: None,
+                snapshot_cache_dir: None,
             }
         }
     }
@@ -377,6 +428,8 @@ mod tests {
             intake: INTAKE.into(),
             group: GROUP.into(),
             available_intakes: vec![INTAKE.into()],
+            snapshot_base_url: None,
+            snapshot_cache_dir: None,
         }
     }
 

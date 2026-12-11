@@ -16,6 +16,15 @@ dictionary EngineConfig {
     string intake;
     string group;
     sequence<string> available_intakes;
+    // Snapshot plumbing mirror (persisted via save/load_config). null =
+    // disabled / default cache dir. The authoritative switch at engine
+    // construction is the ApuEngine constructor's snapshot params
+    // (constructor > persisted > env); these fields round-trip for the
+    // Kotlin layer. Snapshot reads only happen when the snapshot-read
+    // cargo feature is compiled into apu-core AND a base URL is present
+    // (see README-snapshot.md).
+    string? snapshot_base_url = null;
+    string? snapshot_cache_dir = null;
 };
 
 dictionary Profile {
@@ -128,8 +137,12 @@ dictionary RoomAvailability {
 };
 
 interface ApuEngine {
+    // Snapshot plumbing: snapshot_base_url null = snapshot reads disabled
+    // (feature also stays OFF in Android builds by default);
+    // snapshot_cache_dir null = PortalClient default cache dir, otherwise
+    // slices live at <snapshot_cache_dir>/snapshots/{hash}.json.
     [Throws=EngineError]
-    constructor(string config_dir, string cache_dir);
+    constructor(string config_dir, string cache_dir, string? snapshot_base_url, string? snapshot_cache_dir);
 
     [Throws=EngineError]
     EngineConfig load_config();

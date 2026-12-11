@@ -1,5 +1,12 @@
 [CmdletBinding()]
-param()
+param(
+    # Opt-in only: enables the apu-core snapshot-read feature in both the
+    # host (bindgen) and Android builds. Default OFF — the normal Android
+    # build and its behaviour are unchanged. The UniFFI snapshot surface
+    # (constructor params, EngineConfig fields) exists either way; this
+    # switch only compiles the reader into apu-core.
+    [switch]$SnapshotRead
+)
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -79,6 +86,8 @@ if ($LASTEXITCODE -ne 0 -or $BindgenVersion -notlike "*0.32.2*") {
 Invoke-Native "rustup" @("target", "add", "aarch64-linux-android", "armv7-linux-androideabi")
 
 $Profile = "android-release"
+$FeatureArgs = @()
+if ($SnapshotRead) { $FeatureArgs += @("--features", "snapshot-read") }
 $HostLibrary = Join-Path $Root "target/$Profile/apu_ffi.dll"
 if ($IsLinux) {
     $HostLibrary = Join-Path $Root "target/$Profile/libapu_ffi.so"
@@ -90,7 +99,8 @@ if ($IsLinux) {
 $PreviousStrip = $env:CARGO_PROFILE_ANDROID_RELEASE_STRIP
 try {
     $env:CARGO_PROFILE_ANDROID_RELEASE_STRIP = "false"
-    Invoke-Native "cargo" @("build", "--locked", "--profile", $Profile, "-p", "apu-ffi")
+    $HostBuildArgs = @("build", "--locked", "--profile", $Profile, "-p", "apu-ffi") + $FeatureArgs
+    Invoke-Native "cargo" $HostBuildArgs
 } finally {
     if ($null -eq $PreviousStrip) {
         Remove-Item Env:CARGO_PROFILE_ANDROID_RELEASE_STRIP -ErrorAction SilentlyContinue
@@ -133,7 +143,7 @@ Copy-Item -LiteralPath $GeneratedPackage -Destination $PackageDestination -Recur
 
 $JniLibs = Join-Path $Root "android/app/src/main/jniLibs"
 New-Item -ItemType Directory -Path $JniLibs -Force | Out-Null
-Invoke-Native "cargo" @(
+$AndroidBuildArgs = @(
     "ndk",
     "-t", "arm64-v8a",
     "-t", "armeabi-v7a",
@@ -142,7 +152,8 @@ Invoke-Native "cargo" @(
     "--locked",
     "--profile", $Profile,
     "-p", "apu-ffi"
-)
+) + $FeatureArgs
+Invoke-Native "cargo" $AndroidBuildArgs
 
 foreach ($Abi in @("arm64-v8a", "armeabi-v7a")) {
     $Library = Join-Path $JniLibs "$Abi/libapu_ffi.so"

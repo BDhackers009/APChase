@@ -14,6 +14,8 @@ use reqwest::{
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 #[cfg(feature = "snapshot-read")]
+use std::time::Instant;
+#[cfg(feature = "snapshot-read")]
 use std::{collections::HashMap, sync::Mutex};
 use std::{
     fs,
@@ -129,6 +131,25 @@ pub struct PortalClient {
     pub(crate) pointer_ttl: StdDuration,
     #[cfg(feature = "snapshot-read")]
     snapshot_cache_dir: Option<PathBuf>,
+    /// Snapshot circuit breakers keyed by base URL. An entry means the
+    /// breaker is open (opened at the recorded instant); success removes
+    /// the entry. This client is effectively process-scoped (the engine
+    /// owns one), so the map lives for the process lifetime in practice.
+    #[cfg(feature = "snapshot-read")]
+    snapshot_breakers: Mutex<HashMap<String, crate::snapshot::BreakerState>>,
+    /// Resolved snapshot whole-request timeout (builder > env > default).
+    #[cfg(feature = "snapshot-read")]
+    pub(crate) snapshot_timeout: StdDuration,
+    /// Resolved breaker TTL (builder > env > default). pub(crate) so tests
+    /// can set zero TTL to force a trial, mirroring pointer_ttl.
+    #[cfg(feature = "snapshot-read")]
+    pub(crate) snapshot_breaker_ttl: StdDuration,
+    /// The snapshot path's OWN blocking client (timeout = snapshot_timeout,
+    /// single attempt per fetch, no retries). Never the portal client.
+    /// None only if the client could not be built; snapshot HTTP then
+    /// fails as a transport trip instead of panicking.
+    #[cfg(feature = "snapshot-read")]
+    snapshot_client: Option<Client>,
 }
 
 impl PortalClient {
@@ -146,6 +167,9 @@ impl PortalClient {
         #[cfg(feature = "snapshot-read")]
         {
             portal.snapshot_base_url = snapshot_base_url_from_env();
+            portal.snapshot_timeout = crate::snapshot::snapshot_timeout_from_env();
+            portal.snapshot_breaker_ttl = crate::snapshot::snapshot_breaker_ttl_from_env();
+            portal.snapshot_client = build_snapshot_client(portal.snapshot_timeout);
         }
         Ok(portal)
     }
@@ -175,6 +199,39 @@ impl PortalClient {
         self
     }
 
+    /// Sets the snapshot whole-request timeout in milliseconds (connect +
+    /// read + body; single attempt, no retries on the snapshot path).
+    /// Builder wins over APU_SNAPSHOT_TIMEOUT_MS. Zero is treated as
+    /// invalid and resolves to the 1500ms default. Rebuilds the snapshot
+    /// HTTP client; if that build fails the previous client is kept.
+    #[cfg(feature = "snapshot-read")]
+    pub fn with_snapshot_timeout_ms(mut self, milliseconds: u64) -> Self {
+        self.snapshot_timeout = if milliseconds == 0 {
+            crate::snapshot::DEFAULT_SNAPSHOT_TIMEOUT
+        } else {
+            StdDuration::from_millis(milliseconds)
+        };
+        if let Some(client) = build_snapshot_client(self.snapshot_timeout) {
+            self.snapshot_client = Some(client);
+        }
+        self
+    }
+
+    /// Sets the snapshot circuit-breaker TTL in seconds: after a tripping
+    /// failure, snapshot reads are skipped (zero snapshot HTTP) for this
+    /// long before a single trial read is allowed again. Builder wins over
+    /// APU_SNAPSHOT_BREAKER_SECONDS. Zero is treated as invalid and
+    /// resolves to the 300s default.
+    #[cfg(feature = "snapshot-read")]
+    pub fn with_snapshot_breaker_seconds(mut self, seconds: u64) -> Self {
+        self.snapshot_breaker_ttl = if seconds == 0 {
+            crate::snapshot::DEFAULT_SNAPSHOT_BREAKER_TTL
+        } else {
+            StdDuration::from_secs(seconds)
+        };
+        self
+    }
+
     pub(crate) fn with_endpoints(
         client: Client,
         timetable_endpoint: impl Into<String>,
@@ -193,6 +250,14 @@ impl PortalClient {
             pointer_ttl: crate::snapshot::DEFAULT_POINTER_TTL,
             #[cfg(feature = "snapshot-read")]
             snapshot_cache_dir: None,
+            #[cfg(feature = "snapshot-read")]
+            snapshot_breakers: Mutex::new(HashMap::new()),
+            #[cfg(feature = "snapshot-read")]
+            snapshot_timeout: crate::snapshot::DEFAULT_SNAPSHOT_TIMEOUT,
+            #[cfg(feature = "snapshot-read")]
+            snapshot_breaker_ttl: crate::snapshot::DEFAULT_SNAPSHOT_BREAKER_TTL,
+            #[cfg(feature = "snapshot-read")]
+            snapshot_client: build_snapshot_client(crate::snapshot::DEFAULT_SNAPSHOT_TIMEOUT),
         }
     }
 
@@ -244,11 +309,31 @@ impl PortalClient {
     #[cfg(feature = "snapshot-read")]
     fn snapshot_classes(&self, intake: &str, group: &str, week: &str) -> Option<Vec<ClassRow>> {
         let base_url = self.snapshot_base_url.as_deref()?;
+        // An unparseable week is a caller input problem, not a snapshot
+        // failure: fall back to live without touching the breaker.
         let requested_monday =
             crate::snapshot::monday_of(crate::snapshot::parse_strict_date(week)?);
+
+        // Circuit breaker, keyed by base URL: while open and within its
+        // TTL the snapshot path is skipped entirely (zero snapshot HTTP
+        // attempts), straight to live. After the TTL this read is the
+        // single trial: success closes, a trip reopens with a fresh
+        // instant, a miss leaves the (expired) state untouched so the
+        // next read also trials.
+        {
+            let breakers = lock_snapshot_breakers(&self.snapshot_breakers);
+            let state = breakers.get(base_url);
+            if crate::snapshot::breaker_should_skip(
+                state,
+                Instant::now(),
+                self.snapshot_breaker_ttl,
+            ) {
+                return None;
+            }
+        }
+
         let http = ReqwestSnapshotHttp {
-            client: &self.client,
-            policy: &self.retry_policy,
+            client: self.snapshot_client.as_ref(),
         };
         let cache_dir = self.snapshot_cache_dir.clone().unwrap_or_else(|| {
             dirs::cache_dir()
@@ -256,7 +341,7 @@ impl PortalClient {
                 .join("apu-tui")
         });
         let cache = crate::snapshot::DiskSliceCache::new(cache_dir);
-        crate::snapshot::fetch_snapshot_classes(crate::snapshot::SnapshotFetch {
+        let outcome = crate::snapshot::fetch_snapshot_classes(crate::snapshot::SnapshotFetch {
             http: &http,
             base_url,
             slice_cache: &cache,
@@ -265,7 +350,27 @@ impl PortalClient {
             intake,
             group,
             requested_monday,
-        })
+        });
+        match outcome {
+            crate::snapshot::SnapshotOutcome::Success(classes) => {
+                let mut breakers = lock_snapshot_breakers(&self.snapshot_breakers);
+                let mut state = breakers.get(base_url).copied();
+                crate::snapshot::breaker_record_success(&mut state);
+                if state.is_none() {
+                    breakers.remove(base_url);
+                }
+                Some(classes)
+            }
+            crate::snapshot::SnapshotOutcome::Miss => None,
+            crate::snapshot::SnapshotOutcome::Trip => {
+                let mut breakers = lock_snapshot_breakers(&self.snapshot_breakers);
+                breakers.insert(
+                    base_url.to_owned(),
+                    crate::snapshot::breaker_record_failure(Instant::now()),
+                );
+                None
+            }
+        }
     }
 
     /// Reads the durable timetable snapshot without contacting the portal.
@@ -444,14 +549,33 @@ fn snapshot_base_url_from_env() -> Option<String> {
         .and_then(|value| normalize_snapshot_base_url(&value))
 }
 
-/// Production SnapshotHttp: the portal's existing blocking reqwest
-/// client and retry policy (`get_with_retry` retries 5xx/transient
-/// errors only; 404/429/other 4xx return immediately as a status the
-/// snapshot reader treats as a fallback signal).
+/// Builds the snapshot path's own blocking client: whole-request
+/// timeout only (connect + read + body), no other tuning. `None` if the
+/// build fails; snapshot HTTP then fails as a transport trip.
+#[cfg(feature = "snapshot-read")]
+fn build_snapshot_client(timeout: StdDuration) -> Option<Client> {
+    Client::builder().timeout(timeout).build().ok()
+}
+
+#[cfg(feature = "snapshot-read")]
+fn lock_snapshot_breakers(
+    breakers: &Mutex<HashMap<String, crate::snapshot::BreakerState>>,
+) -> std::sync::MutexGuard<'_, HashMap<String, crate::snapshot::BreakerState>> {
+    breakers
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Production SnapshotHttp: the snapshot path's OWN blocking client
+/// (built by `build_snapshot_client` with the resolved timeout) and a
+/// SINGLE attempt per fetch — no `get_with_retry`, no portal client.
+/// The live timetable-print path keeps its client and retry policy
+/// byte-for-byte; only snapshot GETs changed. Any reqwest error
+/// (timeout, connect, DNS, TLS) is a transport trip, classified by the
+/// caller; a non-200/304 status is returned for classification.
 #[cfg(feature = "snapshot-read")]
 struct ReqwestSnapshotHttp<'a> {
-    client: &'a Client,
-    policy: &'a RetryPolicy,
+    client: Option<&'a Client>,
 }
 
 #[cfg(feature = "snapshot-read")]
@@ -462,13 +586,14 @@ impl crate::snapshot::SnapshotHttp for ReqwestSnapshotHttp<'_> {
         if_none_match: Option<&str>,
         max_body_bytes: usize,
     ) -> Option<crate::snapshot::HttpResponse> {
+        let client = self.client?;
         let mut headers = portal_headers();
         if let Some(etag) = if_none_match {
             if let Ok(value) = HeaderValue::from_str(etag) {
                 headers.insert(reqwest::header::IF_NONE_MATCH, value);
             }
         }
-        let response = get_with_retry(self.client, url, &headers, self.policy).ok()?;
+        let response = client.get(url).headers(headers).send().ok()?;
         let status = response.status().as_u16();
         let etag = response
             .headers()

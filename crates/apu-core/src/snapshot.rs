@@ -4,10 +4,19 @@
 //! Everything in this module is behind the `snapshot-read` cargo feature
 //! (default OFF). The reader fails open to the live path in exactly one
 //! way: ANY failure (missing object, bad status, oversized or malformed
-//! body, schema/version/week/hash mismatch, transport error) yields
-//! `None`, and the caller silently falls back to the existing
+//! body, schema/version/week/hash mismatch, transport error) yields a
+//! non-success outcome, and the caller silently falls back to the existing
 //! timetable-print path. Snapshot data is only ever used after the full
 //! acceptance validation in `fetch_snapshot_classes` passes.
+//!
+//! Latency bound + circuit breaker: snapshot HTTP uses its OWN blocking
+//! client (whole-request timeout, single attempt, no retries — see
+//! `portal.rs`), and failures are classified (see `SnapshotOutcome`):
+//! a miss (pointer/slice 404, pointer week not covering) leaves the
+//! breaker alone, a trip (transport, 5xx/401/403/429/other non-404
+//! statuses, any invalid payload) opens it for the configured TTL, and
+//! a validated success closes it. While open, snapshot reads are skipped
+//! with ZERO snapshot HTTP attempts.
 
 use crate::{cache::CacheStore, config::atomic_write, portal::ClassRow};
 use chrono::{Datelike, Duration, NaiveDate};
@@ -25,6 +34,146 @@ use std::{
 /// `PortalClient` construction (see `portal.rs`); absent or empty disables
 /// snapshot reads even when the feature is compiled in.
 pub(crate) const SNAPSHOT_BASE_URL_ENV: &str = "APU_SNAPSHOT_BASE_URL";
+
+/// Environment variable naming the snapshot whole-request timeout in
+/// milliseconds. Read ONCE at PortalClient construction (builder wins,
+/// then env, then default). Invalid values (unparseable, overflow, zero)
+/// fall back to the default with a one-time eprintln warning.
+pub(crate) const SNAPSHOT_TIMEOUT_MS_ENV: &str = "APU_SNAPSHOT_TIMEOUT_MS";
+
+/// Environment variable naming the circuit-breaker TTL in seconds.
+/// Same resolution rules as APU_SNAPSHOT_TIMEOUT_MS.
+pub(crate) const SNAPSHOT_BREAKER_SECONDS_ENV: &str = "APU_SNAPSHOT_BREAKER_SECONDS";
+
+/// Default snapshot whole-request timeout (connect + read + body).
+pub(crate) const DEFAULT_SNAPSHOT_TIMEOUT: StdDuration = StdDuration::from_millis(1500);
+
+/// Default circuit-breaker TTL: after a tripping failure, snapshot reads
+/// are skipped for this long before a single trial is allowed again.
+pub(crate) const DEFAULT_SNAPSHOT_BREAKER_TTL: StdDuration = StdDuration::from_secs(300);
+
+/// Resolves the snapshot timeout from an env value: a valid u64 ms wins,
+/// absent uses the default silently, and invalid (unparseable,
+/// overflowing, or zero) uses the default with a warning. Zero is
+/// treated as invalid: a zero timeout would fail every snapshot request
+/// instantly, which is never the intent of setting the variable.
+pub(crate) fn resolve_snapshot_timeout_ms(value: Option<&str>) -> StdDuration {
+    match parse_positive_u64(value) {
+        PositiveParse::Absent => DEFAULT_SNAPSHOT_TIMEOUT,
+        PositiveParse::Valid(milliseconds) => StdDuration::from_millis(milliseconds),
+        PositiveParse::Invalid => {
+            eprintln!(
+                "warning: ignoring invalid {SNAPSHOT_TIMEOUT_MS_ENV}; using default {}ms",
+                DEFAULT_SNAPSHOT_TIMEOUT.as_millis()
+            );
+            DEFAULT_SNAPSHOT_TIMEOUT
+        }
+    }
+}
+
+/// Resolves the breaker TTL from an env value in seconds; same rules as
+/// resolve_snapshot_timeout_ms.
+pub(crate) fn resolve_snapshot_breaker_seconds(value: Option<&str>) -> StdDuration {
+    match parse_positive_u64(value) {
+        PositiveParse::Absent => DEFAULT_SNAPSHOT_BREAKER_TTL,
+        PositiveParse::Valid(seconds) => StdDuration::from_secs(seconds),
+        PositiveParse::Invalid => {
+            eprintln!(
+                "warning: ignoring invalid {SNAPSHOT_BREAKER_SECONDS_ENV}; using default {}s",
+                DEFAULT_SNAPSHOT_BREAKER_TTL.as_secs()
+            );
+            DEFAULT_SNAPSHOT_BREAKER_TTL
+        }
+    }
+}
+
+/// Reads APU_SNAPSHOT_TIMEOUT_MS and resolves it. Called once at
+/// PortalClient::new() construction.
+pub(crate) fn snapshot_timeout_from_env() -> StdDuration {
+    resolve_snapshot_timeout_ms(std::env::var(SNAPSHOT_TIMEOUT_MS_ENV).ok().as_deref())
+}
+
+/// Reads APU_SNAPSHOT_BREAKER_SECONDS and resolves it. Called once at
+/// PortalClient::new() construction.
+pub(crate) fn snapshot_breaker_ttl_from_env() -> StdDuration {
+    resolve_snapshot_breaker_seconds(std::env::var(SNAPSHOT_BREAKER_SECONDS_ENV).ok().as_deref())
+}
+
+enum PositiveParse {
+    Absent,
+    Valid(u64),
+    Invalid,
+}
+
+fn parse_positive_u64(value: Option<&str>) -> PositiveParse {
+    let Some(value) = value else {
+        return PositiveParse::Absent;
+    };
+    // u64 parse rejects negatives (leading '-') and overflow by itself.
+    match value.trim().parse::<u64>() {
+        Ok(0) => PositiveParse::Invalid,
+        Ok(parsed) => PositiveParse::Valid(parsed),
+        Err(_) => PositiveParse::Invalid,
+    }
+}
+
+// --- Circuit breaker (pure logic, injectable clock) ------------------------
+
+/// Open-breaker state for one snapshot base URL: when the tripping
+/// failure was recorded. There is no explicit half-open state: once the
+/// TTL has elapsed the next read is the trial; success closes the
+/// breaker (state removed), failure reopens it with a fresh instant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BreakerState {
+    pub(crate) opened_at: Instant,
+}
+
+/// Whether a read must skip the snapshot path entirely right now: the
+/// breaker is open and less than ttl has elapsed since it opened.
+/// At exactly ttl the trial is allowed.
+pub(crate) fn breaker_should_skip(
+    state: Option<&BreakerState>,
+    now: Instant,
+    ttl: StdDuration,
+) -> bool {
+    match state {
+        None => false,
+        Some(state) => now
+            .checked_duration_since(state.opened_at)
+            .is_none_or(|elapsed| elapsed < ttl),
+    }
+}
+
+/// Records a tripping failure at now: the breaker opens (or reopens)
+/// with that instant.
+pub(crate) fn breaker_record_failure(now: Instant) -> BreakerState {
+    BreakerState { opened_at: now }
+}
+
+/// Closes the breaker after a validated success.
+pub(crate) fn breaker_record_success(state: &mut Option<BreakerState>) {
+    *state = None;
+}
+
+/// Classified outcome of one snapshot read attempt. The caller
+/// (PortalClient) maps it onto the breaker: Success closes, Trip opens,
+/// Miss leaves the breaker untouched.
+///
+/// Classification pins (see README-snapshot.md for the full table):
+/// - Success: every acceptance rule held, validated classes returned.
+/// - Miss: pointer 404, slice 404, or pointer week not covering the
+///   requested Monday (R3).
+/// - Trip: everything else that fails: transport errors (timeout,
+///   connect, DNS, TLS, body read, oversized), HTTP 401/403/429/5xx and
+///   any other non-404 status, malformed pointer/slice JSON,
+///   schema/identity/hash-shape failures (R1/R2), hash mismatch (R4),
+///   and slice validation failures (R5/R6).
+#[derive(Debug, PartialEq)]
+pub(crate) enum SnapshotOutcome {
+    Success(Vec<ClassRow>),
+    Miss,
+    Trip,
+}
 
 /// Hard body-size bounds (acceptance rule R7). Bodies larger than this are
 /// rejected before parsing.
@@ -264,8 +413,9 @@ pub(crate) fn validated_slice_classes(
 // --- HTTP seam -------------------------------------------------------------
 
 /// One HTTP GET result from the snapshot HTTP seam. `None` from
-/// `SnapshotHttp::get` means transport failure (any error); the caller
-/// treats both as a silent fallback signal.
+/// `SnapshotHttp::get` means transport failure (timeout, connect, DNS,
+/// TLS, oversized Content-Length, or a body-read error); the caller
+/// classifies it as a breaker trip.
 pub(crate) struct HttpResponse {
     pub(crate) status: u16,
     pub(crate) etag: Option<String>,
@@ -273,8 +423,9 @@ pub(crate) struct HttpResponse {
 }
 
 /// Minimal GET surface the snapshot reader needs. Production code backs
-/// this with the portal's existing blocking reqwest client and retry
-/// policy; tests fake it without any network.
+/// this with the snapshot path's OWN blocking reqwest client (resolved
+/// whole-request timeout, single attempt, no retries — never the portal
+/// client or its retry policy); tests fake it without any network.
 pub(crate) trait SnapshotHttp {
     /// GET `url`, sending `If-None-Match: <etag>` when given. Bodies larger
     /// than `max_body_bytes` must not be returned as a 200 body.
@@ -344,14 +495,30 @@ fn lock_pointer_cache(
 
 // --- Fetch pipeline --------------------------------------------------------
 
+/// Pointer fetch outcome, classified for the breaker (see
+/// `SnapshotOutcome`): an identity-valid pointer, a miss (404), or a trip.
+enum PointerFetch {
+    Ready(PointerDoc),
+    Miss,
+    Trip,
+}
+
+/// HTTP status classification shared by pointer and slice fetches:
+/// 404 is the only miss status; 401/403/429 (server/config failure —
+/// the bucket is meant to be public-read), 5xx, and every other
+/// non-200/304 status trip the breaker.
+fn status_is_miss(status: u16) -> bool {
+    status == 404
+}
+
 /// Resolves the pointer for (intake, group), honouring the in-memory TTL:
 /// a fresh entry is reused with no HTTP request; a stale entry is
 /// revalidated with `If-None-Match` (304 refreshes the instant and reuses
 /// the entry; 200 replaces it). Only identity-valid pointers (schema,
 /// intake/group, hash shape, parseable weeks) are cached; week coverage
 /// for the requested Monday is checked by the caller on every call.
-/// Returns `None` on any failure (wrong status, oversized/empty/malformed
-/// body, transport error), which the caller turns into a live fallback.
+/// Failures are classified: 404 is a miss, transport errors and every
+/// invalid payload/status trip the breaker.
 fn fetch_pointer(
     http: &dyn SnapshotHttp,
     base_url: &str,
@@ -359,7 +526,7 @@ fn fetch_pointer(
     pointer_ttl: StdDuration,
     intake: &str,
     group: &str,
-) -> Option<PointerDoc> {
+) -> PointerFetch {
     let key = (intake.to_owned(), group.to_owned());
     let cached = {
         let guard = lock_pointer_cache(pointer_cache);
@@ -371,31 +538,40 @@ fn fetch_pointer(
     };
     if let Some(entry) = &cached {
         if entry.fetched_at.elapsed() < pointer_ttl {
-            return Some(entry.pointer.clone());
+            return PointerFetch::Ready(entry.pointer.clone());
         }
     }
 
     let if_none_match = cached.as_ref().and_then(|entry| entry.etag.as_deref());
     let url = pointer_url(base_url, intake, group);
-    let response = http.get(&url, if_none_match, MAX_POINTER_BYTES)?;
+    let Some(response) = http.get(&url, if_none_match, MAX_POINTER_BYTES) else {
+        return PointerFetch::Trip;
+    };
 
     match response.status {
         200 => {
             if response.body.is_empty() || response.body.len() > MAX_POINTER_BYTES {
-                return None;
+                return PointerFetch::Trip;
             }
-            let pointer: PointerDoc = serde_json::from_slice(&response.body).ok()?;
-            pointer_identity_week(&pointer, intake, group)?;
+            let Ok(pointer) = serde_json::from_slice::<PointerDoc>(&response.body) else {
+                return PointerFetch::Trip;
+            };
+            if pointer_identity_week(&pointer, intake, group).is_none() {
+                return PointerFetch::Trip;
+            }
             let entry = PointerCacheEntry {
                 fetched_at: Instant::now(),
                 etag: response.etag.clone(),
                 pointer: pointer.clone(),
             };
             lock_pointer_cache(pointer_cache).insert(key, entry);
-            Some(pointer)
+            PointerFetch::Ready(pointer)
         }
         304 => {
-            let entry = cached?;
+            let Some(entry) = cached else {
+                // 304 without a cached entry to reuse is an invalid payload.
+                return PointerFetch::Trip;
+            };
             let refreshed = PointerCacheEntry {
                 fetched_at: Instant::now(),
                 etag: response.etag.or_else(|| entry.etag.clone()),
@@ -403,11 +579,10 @@ fn fetch_pointer(
             };
             let pointer = refreshed.pointer.clone();
             lock_pointer_cache(pointer_cache).insert(key, refreshed);
-            Some(pointer)
+            PointerFetch::Ready(pointer)
         }
-        // 404/429/other 4xx and exhausted 5xx: fallback signal, no retry
-        // beyond the shared retry policy already applied by the HTTP seam.
-        _ => None,
+        status if status_is_miss(status) => PointerFetch::Miss,
+        _ => PointerFetch::Trip,
     }
 }
 
@@ -418,11 +593,12 @@ fn slice_bytes_trusted(bytes: &[u8], pointer_hash: &str) -> bool {
 }
 
 /// Tries to read the timetable for (intake, group, requested week Monday)
-/// from the snapshot bucket. Returns the mapped classes only when EVERY
-/// acceptance rule holds (R1 schema, R2/R6 identity, R3 week coverage,
-/// R4 hash, R5 slice schema/week/row dates, R7 size bounds and HTTP 200);
-/// any failure returns `None` and the caller MUST fall back to the live
-/// timetable-print path silently.
+/// from the snapshot bucket. Returns `SnapshotOutcome::Success` with the
+/// mapped classes only when EVERY acceptance rule holds (R1 schema,
+/// R2/R6 identity, R3 week coverage, R4 hash, R5 slice schema/week/row
+/// dates, R7 size bounds and HTTP 200); any other result (Miss or Trip,
+/// see `SnapshotOutcome`) makes the caller fall back to the live
+/// timetable-print path silently and records the breaker accordingly.
 /// Parameters for one snapshot read attempt.
 pub(crate) struct SnapshotFetch<'a> {
     pub(crate) http: &'a dyn SnapshotHttp,
@@ -435,7 +611,7 @@ pub(crate) struct SnapshotFetch<'a> {
     pub(crate) requested_monday: NaiveDate,
 }
 
-pub(crate) fn fetch_snapshot_classes(request: SnapshotFetch<'_>) -> Option<Vec<ClassRow>> {
+pub(crate) fn fetch_snapshot_classes(request: SnapshotFetch<'_>) -> SnapshotOutcome {
     let SnapshotFetch {
         http,
         base_url,
@@ -448,11 +624,25 @@ pub(crate) fn fetch_snapshot_classes(request: SnapshotFetch<'_>) -> Option<Vec<C
     } = request;
     let base = base_url.trim_end_matches('/');
     if base.is_empty() {
-        return None;
+        // Disabled snapshot path; the caller never records this against
+        // the breaker (it checks for a configured base first).
+        return SnapshotOutcome::Trip;
     }
 
-    let pointer = fetch_pointer(http, base, pointer_cache, pointer_ttl, intake, group)?;
-    let pointer_week = validate_pointer(&pointer, intake, group, requested_monday)?;
+    let pointer = match fetch_pointer(http, base, pointer_cache, pointer_ttl, intake, group) {
+        PointerFetch::Ready(pointer) => pointer,
+        PointerFetch::Miss => return SnapshotOutcome::Miss,
+        PointerFetch::Trip => return SnapshotOutcome::Trip,
+    };
+    // Identity was already validated when the pointer was cached/fetched;
+    // a failure here is defensive. Coverage (R3) is a miss, not a trip:
+    // the bucket is healthy, it just does not cover this week.
+    if pointer_identity_week(&pointer, intake, group).is_none() {
+        return SnapshotOutcome::Trip;
+    }
+    let Some(pointer_week) = validate_pointer(&pointer, intake, group, requested_monday) else {
+        return SnapshotOutcome::Miss;
+    };
 
     // Slice bytes: disk cache first (re-validated against the hash before
     // use), otherwise fetch the pointer-addressed URL. A cache miss or a
@@ -461,25 +651,38 @@ pub(crate) fn fetch_snapshot_classes(request: SnapshotFetch<'_>) -> Option<Vec<C
         Some(bytes) if slice_bytes_trusted(&bytes, &pointer.hash) => bytes,
         _ => {
             let url = slice_url(base, intake, group, &pointer.week_start, &pointer.hash);
-            let response = http.get(&url, None, MAX_SLICE_BYTES)?;
+            let Some(response) = http.get(&url, None, MAX_SLICE_BYTES) else {
+                return SnapshotOutcome::Trip;
+            };
+            if status_is_miss(response.status) {
+                return SnapshotOutcome::Miss;
+            }
             if response.status != 200 || !slice_bytes_trusted(&response.body, &pointer.hash) {
-                return None;
+                return SnapshotOutcome::Trip;
             }
             slice_cache.put(&pointer.hash, &response.body);
             response.body
         }
     };
 
-    let slice: SliceDoc = serde_json::from_slice(&slice_bytes).ok()?;
-    validated_slice_classes(&slice, pointer_week, intake, group)
+    let Ok(slice) = serde_json::from_slice::<SliceDoc>(&slice_bytes) else {
+        return SnapshotOutcome::Trip;
+    };
+    match validated_slice_classes(&slice, pointer_week, intake, group) {
+        Some(classes) => SnapshotOutcome::Success(classes),
+        None => SnapshotOutcome::Trip,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        fetch_snapshot_classes, group_slug, intake_slug, monday_of, parse_strict_date, sha256_hex,
-        validate_pointer, DiskSliceCache, HttpResponse, PointerCacheEntry, PointerDoc, SliceCache,
-        SliceDoc, SnapshotFetch, SnapshotHttp, MAX_SLICE_BYTES,
+        breaker_record_failure, breaker_record_success, breaker_should_skip,
+        fetch_snapshot_classes, group_slug, intake_slug, monday_of, parse_strict_date,
+        resolve_snapshot_breaker_seconds, resolve_snapshot_timeout_ms, sha256_hex,
+        validate_pointer, BreakerState, DiskSliceCache, HttpResponse, PointerCacheEntry,
+        PointerDoc, SliceCache, SliceDoc, SnapshotFetch, SnapshotHttp, SnapshotOutcome,
+        DEFAULT_SNAPSHOT_BREAKER_TTL, DEFAULT_SNAPSHOT_TIMEOUT, MAX_SLICE_BYTES,
     };
     use crate::portal::{ClassRow, PortalClient};
     use chrono::NaiveDate;
@@ -492,7 +695,7 @@ mod tests {
         net::TcpListener,
         path::PathBuf,
         sync::{
-            atomic::{AtomicBool, AtomicUsize, Ordering},
+            atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
             Arc, Mutex,
         },
         thread::{self, JoinHandle},
@@ -630,6 +833,9 @@ mod tests {
         slice: AtomicUsize,
         live: AtomicUsize,
         last_if_none_match: Mutex<Option<String>>,
+        // 0 = use the configured pointer status; otherwise overrides it,
+        // so a test can flip 503 -> 200 mid-run on the same server.
+        pointer_status_override: AtomicU64,
     }
 
     struct TestServer {
@@ -735,12 +941,20 @@ mod tests {
                 .pointer_etag
                 .as_deref()
                 .is_some_and(|etag| if_none_match.as_deref() == Some(etag));
+            let pointer_status = {
+                let override_status = counts.pointer_status_override.load(Ordering::SeqCst);
+                if override_status == 0 {
+                    config.pointer_status
+                } else {
+                    u16::try_from(override_status).expect("valid HTTP status override")
+                }
+            };
             if etag_matches {
                 respond(&mut stream, 304, b"", config.pointer_etag.as_deref());
             } else {
                 respond(
                     &mut stream,
-                    config.pointer_status,
+                    pointer_status,
                     &config.pointer_body,
                     config.pointer_etag.as_deref(),
                 );
@@ -967,7 +1181,7 @@ mod tests {
         let pointer_cache: Mutex<HashMap<(String, String), PointerCacheEntry>> =
             Mutex::new(HashMap::new());
 
-        let classes = fetch_snapshot_classes(SnapshotFetch {
+        let outcome = fetch_snapshot_classes(SnapshotFetch {
             http: &http,
             base_url: "http://snapshot.invalid",
             slice_cache: &cache,
@@ -976,9 +1190,11 @@ mod tests {
             intake: INTAKE,
             group: GROUP,
             requested_monday: monday(),
-        })
-        .expect("valid snapshot after refetch");
-        assert_eq!(classes, vec![expected_snapshot_class()]);
+        });
+        assert_eq!(
+            outcome,
+            SnapshotOutcome::Success(vec![expected_snapshot_class()])
+        );
         assert_eq!(*http.counts.lock().expect("counts"), (1, 1));
 
         let mut padded_row = sample_row();
@@ -995,17 +1211,19 @@ mod tests {
         };
         let fresh_cache: Mutex<HashMap<(String, String), PointerCacheEntry>> =
             Mutex::new(HashMap::new());
-        assert!(fetch_snapshot_classes(SnapshotFetch {
-            http: &padded_http,
-            base_url: "http://snapshot.invalid",
-            slice_cache: &MemoryCache::default(),
-            pointer_cache: &fresh_cache,
-            pointer_ttl: Duration::from_secs(180),
-            intake: INTAKE,
-            group: GROUP,
-            requested_monday: monday(),
-        })
-        .is_none());
+        assert_eq!(
+            fetch_snapshot_classes(SnapshotFetch {
+                http: &padded_http,
+                base_url: "http://snapshot.invalid",
+                slice_cache: &MemoryCache::default(),
+                pointer_cache: &fresh_cache,
+                pointer_ttl: Duration::from_secs(180),
+                intake: INTAKE,
+                group: GROUP,
+                requested_monday: monday(),
+            }),
+            SnapshotOutcome::Trip
+        );
     }
 
     #[test]
@@ -1221,11 +1439,10 @@ mod tests {
     fn pointer_timeout_falls_back_to_live() {
         let mut config = happy_config();
         config.pointer_delay = Duration::from_millis(600);
-        let timed_client = Client::builder()
-            .timeout(Duration::from_millis(100))
-            .build()
-            .expect("timed client");
-        let harness = Harness::with_client(config, timed_client, true);
+        // Snapshot HTTP now uses its own client: the 100ms bound comes
+        // from the snapshot timeout builder, not the portal client.
+        let mut harness = Harness::with_client(config, Client::new(), true);
+        harness.client = harness.client.with_snapshot_timeout_ms(100);
         assert_eq!(harness.timetable(), vec![expected_live_class()]);
         let (pointer_hits, _slice_hits, live_hits) = harness.counts();
         assert!(pointer_hits >= 1, "pointer attempted");
@@ -1241,5 +1458,233 @@ mod tests {
         cache.put("abc123", b"slice-bytes");
         assert_eq!(cache.get("abc123"), Some(b"slice-bytes".to_vec()));
         assert!(dir.0.join("snapshots").join("abc123.json").is_file());
+    }
+
+    #[test]
+    fn breaker_pure_logic_skip_trial_success_and_reopen() {
+        let t0 = Instant::now();
+        let ttl = Duration::from_secs(300);
+        let mut state: Option<BreakerState> = None;
+        assert!(!breaker_should_skip(state.as_ref(), t0, ttl));
+
+        state = Some(breaker_record_failure(t0));
+        assert!(breaker_should_skip(state.as_ref(), t0, ttl));
+        assert!(breaker_should_skip(
+            state.as_ref(),
+            t0 + Duration::from_secs(299),
+            ttl
+        ));
+        // At exactly ttl the trial is allowed (no half-open state).
+        assert!(!breaker_should_skip(state.as_ref(), t0 + ttl, ttl));
+        assert!(!breaker_should_skip(
+            state.as_ref(),
+            t0 + Duration::from_secs(301),
+            ttl
+        ));
+
+        breaker_record_success(&mut state);
+        assert_eq!(state, None);
+        assert!(!breaker_should_skip(
+            state.as_ref(),
+            t0 + Duration::from_secs(1),
+            ttl
+        ));
+
+        // A fresh failure reopens with its own instant.
+        let reopened_at = t0 + Duration::from_secs(400);
+        state = Some(breaker_record_failure(reopened_at));
+        assert!(breaker_should_skip(
+            state.as_ref(),
+            reopened_at + Duration::from_secs(10),
+            ttl
+        ));
+        assert!(!breaker_should_skip(state.as_ref(), reopened_at + ttl, ttl));
+    }
+
+    #[test]
+    fn snapshot_env_resolution_defaults_and_invalid_values() {
+        // Timeout: absent/reset is silent default; valid wins; zero,
+        // negative, garbage, empty, and overflow are invalid -> default.
+        assert_eq!(
+            resolve_snapshot_timeout_ms(None),
+            Duration::from_millis(1500)
+        );
+        assert_eq!(
+            resolve_snapshot_timeout_ms(Some("2500")),
+            Duration::from_millis(2500)
+        );
+        assert_eq!(
+            resolve_snapshot_timeout_ms(Some(" 2500 ")),
+            Duration::from_millis(2500)
+        );
+        for invalid in ["0", "-1", "abc", "", "99999999999999999999999999"] {
+            assert_eq!(
+                resolve_snapshot_timeout_ms(Some(invalid)),
+                DEFAULT_SNAPSHOT_TIMEOUT,
+                "value {invalid:?}"
+            );
+        }
+        // Breaker TTL: same rules in seconds.
+        assert_eq!(
+            resolve_snapshot_breaker_seconds(None),
+            Duration::from_secs(300)
+        );
+        assert_eq!(
+            resolve_snapshot_breaker_seconds(Some("60")),
+            Duration::from_secs(60)
+        );
+        for invalid in ["0", "-5", "soon", "", "99999999999999999999999999"] {
+            assert_eq!(
+                resolve_snapshot_breaker_seconds(Some(invalid)),
+                DEFAULT_SNAPSHOT_BREAKER_TTL,
+                "value {invalid:?}"
+            );
+        }
+        // Builders: zero resolves to the default, positive wins.
+        let client = PortalClient::with_endpoints(
+            Client::new(),
+            "http://live.invalid",
+            "http://live.invalid",
+        )
+        .with_snapshot_timeout_ms(0)
+        .with_snapshot_breaker_seconds(0);
+        assert_eq!(client.snapshot_timeout, DEFAULT_SNAPSHOT_TIMEOUT);
+        assert_eq!(client.snapshot_breaker_ttl, DEFAULT_SNAPSHOT_BREAKER_TTL);
+        let client = PortalClient::with_endpoints(
+            Client::new(),
+            "http://live.invalid",
+            "http://live.invalid",
+        )
+        .with_snapshot_timeout_ms(250)
+        .with_snapshot_breaker_seconds(45);
+        assert_eq!(client.snapshot_timeout, Duration::from_millis(250));
+        assert_eq!(client.snapshot_breaker_ttl, Duration::from_secs(45));
+    }
+
+    #[test]
+    fn refused_host_default_timeout_returns_live_within_bound() {
+        let dir = TestDir::new();
+        let server = TestServer::spawn(happy_config());
+        let client =
+            PortalClient::with_endpoints(Client::new(), server.url.clone(), server.url.clone())
+                .with_snapshot_base_url("http://127.0.0.1:1")
+                .with_snapshot_cache_dir(dir.0.clone());
+        assert_eq!(client.snapshot_timeout, DEFAULT_SNAPSHOT_TIMEOUT);
+        let started = Instant::now();
+        let rows = client
+            .timetable(INTAKE, GROUP, WEEK)
+            .expect("live fallback");
+        let elapsed = started.elapsed();
+        println!("refused_host_default_timeout_ms={}", elapsed.as_millis());
+        assert_eq!(rows, vec![expected_live_class()]);
+        assert!(
+            elapsed < Duration::from_millis(2500),
+            "refused snapshot must be bounded, took {elapsed:?}"
+        );
+        assert_eq!(server.counts.live.load(Ordering::SeqCst), 1);
+        server.finish();
+    }
+
+    #[test]
+    fn blackhole_host_respects_deadline_and_returns_live() {
+        let dir = TestDir::new();
+        let server = TestServer::spawn(happy_config());
+        let client =
+            PortalClient::with_endpoints(Client::new(), server.url.clone(), server.url.clone())
+                .with_snapshot_base_url("http://10.255.255.1:81")
+                .with_snapshot_cache_dir(dir.0.clone());
+        let started = Instant::now();
+        let rows = client
+            .timetable(INTAKE, GROUP, WEEK)
+            .expect("live fallback");
+        let elapsed = started.elapsed();
+        println!("blackhole_host_ms={}", elapsed.as_millis());
+        assert_eq!(rows, vec![expected_live_class()]);
+        assert!(
+            elapsed < Duration::from_millis(2500),
+            "blackhole snapshot must respect the 1500ms deadline, took {elapsed:?}"
+        );
+        assert_eq!(server.counts.live.load(Ordering::SeqCst), 1);
+        server.finish();
+    }
+
+    #[test]
+    fn breaker_opens_after_one_transport_failure_and_skips_next_call() {
+        let mut config = happy_config();
+        config.pointer_delay = Duration::from_millis(600);
+        let mut harness = Harness::with_client(config, Client::new(), true);
+        harness.client = harness.client.with_snapshot_timeout_ms(100);
+        assert_eq!(harness.timetable(), vec![expected_live_class()]);
+        let (pointer_after_first, _s, live_after_first) = harness.counts();
+        assert!(pointer_after_first >= 1, "pointer attempted once");
+        assert_eq!(live_after_first, 1);
+        // Breaker open: second call makes ZERO snapshot HTTP attempts.
+        assert_eq!(harness.timetable(), vec![expected_live_class()]);
+        let (pointer_after_second, _s2, live_after_second) = harness.counts();
+        assert_eq!(pointer_after_second, pointer_after_first);
+        assert_eq!(live_after_second, 2);
+        harness.finish();
+    }
+
+    #[test]
+    fn pointer_404_does_not_trip_breaker() {
+        let mut config = happy_config();
+        config.pointer_status = 404;
+        let mut harness = Harness::new(config);
+        harness.client.pointer_ttl = Duration::ZERO;
+        assert_eq!(harness.timetable(), vec![expected_live_class()]);
+        assert_eq!(harness.timetable(), vec![expected_live_class()]);
+        let (pointer_hits, _slice_hits, live_hits) = harness.counts();
+        assert_eq!(pointer_hits, 2, "both calls must attempt the pointer fetch");
+        assert_eq!(live_hits, 2);
+        harness.finish();
+    }
+
+    #[test]
+    fn slice_404_does_not_trip_breaker() {
+        let mut config = happy_config();
+        config.slice_status = 404;
+        let mut harness = Harness::new(config);
+        harness.client.pointer_ttl = Duration::ZERO;
+        assert_eq!(harness.timetable(), vec![expected_live_class()]);
+        assert_eq!(harness.timetable(), vec![expected_live_class()]);
+        let (pointer_hits, slice_hits, live_hits) = harness.counts();
+        assert_eq!(pointer_hits, 2);
+        assert_eq!(slice_hits, 2);
+        assert_eq!(live_hits, 2);
+        harness.finish();
+    }
+
+    #[test]
+    fn success_after_trial_closes_breaker() {
+        let mut harness = Harness::new(happy_config());
+        harness.client.pointer_ttl = Duration::ZERO;
+        // 503 pointer: one trip opens the breaker.
+        harness
+            .server
+            .counts
+            .pointer_status_override
+            .store(503, Ordering::SeqCst);
+        assert_eq!(harness.timetable(), vec![expected_live_class()]);
+        assert_eq!(harness.counts(), (1, 0, 1));
+        // Open breaker within TTL: zero new snapshot attempts.
+        assert_eq!(harness.timetable(), vec![expected_live_class()]);
+        assert_eq!(harness.counts(), (1, 0, 2));
+        // Server recovers; TTL=0 lets the next call trial (test seam).
+        harness
+            .server
+            .counts
+            .pointer_status_override
+            .store(0, Ordering::SeqCst);
+        harness.client.snapshot_breaker_ttl = Duration::ZERO;
+        assert_eq!(harness.timetable(), vec![expected_snapshot_class()]);
+        assert_eq!(harness.counts(), (2, 1, 2));
+        // Success closed the breaker: with a real TTL restored, the next
+        // call still uses the snapshot instead of skipping to live.
+        harness.client.snapshot_breaker_ttl = Duration::from_secs(60);
+        assert_eq!(harness.timetable(), vec![expected_snapshot_class()]);
+        let (_pointer_hits, _slice_hits, live_hits) = harness.counts();
+        assert_eq!(live_hits, 2);
+        harness.finish();
     }
 }
