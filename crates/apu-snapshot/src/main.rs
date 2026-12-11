@@ -104,6 +104,8 @@ fn run_main() -> i32 {
         week_start,
         dry_run: cli.dry_run,
         limit_intakes: cli.limit_intakes,
+        state_path: cli.state_path.clone(),
+        reconcile: cli.reconcile,
     };
     let now = || Utc::now();
 

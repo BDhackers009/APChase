@@ -1,15 +1,16 @@
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc, Weekday};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt,
-    io::Read,
-    path::PathBuf,
-    time::{Duration as StdDuration, Instant},
+    fmt, fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration as StdDuration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-pub use store::{LocalStore, S3Config, S3Store, SnapshotStore};
+pub use store::{CountingStore, LocalStore, S3Config, S3Store, SnapshotStore};
 
 mod store;
 
@@ -20,7 +21,7 @@ pub const CAMPUS_URL: &str = "https://s3-ap-southeast-1.amazonaws.com/open-ws/we
 /// Schema version stamped into every slice and pointer document.
 pub const SCHEMA_VERSION: u32 = 1;
 
-pub const USAGE: &str = "Usage: apu-snapshot run --week <YYYY-MM-DD> --dst <local:<path>|s3://<bucket>> [--in <file>] [--dry-run] [--limit-intakes <N>]
+pub const USAGE: &str = "Usage: apu-snapshot run --week <YYYY-MM-DD> --dst <local:<path>|s3://<bucket>> [--in <file>] [--dry-run] [--limit-intakes <N>] [--state <path>] [--reconcile]
 
 Options:
   --week <YYYY-MM-DD>   Monday of the target week (default: current Monday in UTC+8)
@@ -29,6 +30,9 @@ Options:
                         without it, performs one GET to the campus weektimetable object
   --dry-run             perform no puts and create no directories; report the counts
   --limit-intakes <N>   process only the first N distinct intakes, sorted ascending
+  --state <path>        local incremental-publish state file; unchanged pairs cost
+                        zero store calls. A dry run reads it but never writes it.
+  --reconcile           force full GET-checks for every pair even when --state matches
   --help                show this help
 
 Exit codes: 0 ok, 1 data/store failure (fail-closed), 2 usage/config error.
@@ -587,21 +591,177 @@ pub fn build_slices(
     Ok((slices, total_dropped))
 }
 
+/// Schema version of the local incremental-publish state file (see
+/// [`SnapshotState`]).
+pub const STATE_VERSION: u32 = 1;
+
+/// One (intake, group) entry in the local state file. Field order is the
+/// serialisation order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotStateEntry {
+    pub intake: String,
+    pub group: String,
+    pub week_start: String,
+    pub hash: String,
+    pub pointer_written_at: String,
+}
+
+/// Local incremental-publish state (`--state <path>`).
+///
+/// Serialised minified with `state_version` first and entries sorted by
+/// (intake, group), so the file bytes are deterministic for a given entry set:
+///
+/// {"state_version":1,"entries":[{"intake":..,"group":..,"week_start":"YYYY-MM-DD","hash":"<64hex>","pointer_written_at":"<RFC3339Z>"}]}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnapshotState {
+    pub state_version: u32,
+    pub entries: Vec<SnapshotStateEntry>,
+}
+
+impl SnapshotState {
+    pub fn new() -> Self {
+        Self {
+            state_version: STATE_VERSION,
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl Default for SnapshotState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn state_entry_map(state: &SnapshotState) -> BTreeMap<(String, String), SnapshotStateEntry> {
+    state
+        .entries
+        .iter()
+        .map(|entry| ((entry.intake.clone(), entry.group.clone()), entry.clone()))
+        .collect()
+}
+
+/// Result of loading a state file. On any problem `state` is empty (version 1)
+/// and `warning` holds a short error-kind phrase (never file contents) for the
+/// caller to log once; state load problems never abort a run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedSnapshotState {
+    pub state: SnapshotState,
+    pub warning: Option<String>,
+}
+
+pub fn load_snapshot_state(path: &Path) -> LoadedSnapshotState {
+    let unreadable = |kind: &str| LoadedSnapshotState {
+        state: SnapshotState::new(),
+        warning: Some(kind.to_owned()),
+    };
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return unreadable("missing");
+        }
+        Err(_) => return unreadable("unreadable"),
+    };
+    match serde_json::from_slice::<SnapshotState>(&bytes) {
+        Ok(state) if state.state_version == STATE_VERSION => LoadedSnapshotState {
+            state,
+            warning: None,
+        },
+        Ok(_) => unreadable("unsupported state_version"),
+        Err(_) => unreadable("invalid JSON"),
+    }
+}
+
+/// Writes `state` to `path` atomically: entries sorted by (intake, group),
+/// minified, via a temporary file in the same directory fsynced then renamed
+/// over the target (mirroring LocalStore put). A crash or failure before the
+/// rename leaves any previous state file byte-identical.
+pub fn write_snapshot_state_atomic(path: &Path, state: &SnapshotState) -> Result<()> {
+    let mut sorted = state.clone();
+    sorted
+        .entries
+        .sort_by(|left, right| (&left.intake, &left.group).cmp(&(&right.intake, &right.group)));
+    let bytes = serde_json::to_vec(&sorted).map_err(|error| {
+        SnapshotError::store(format!("snapshot state serialisation failed: {error}"))
+    })?;
+    write_state_bytes_atomic(path, &bytes, false)
+}
+
+fn write_state_bytes_atomic(path: &Path, bytes: &[u8], fail_before_rename: bool) -> Result<()> {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    fs::create_dir_all(&parent).map_err(|error| {
+        SnapshotError::store(format!(
+            "snapshot state: cannot create directory {}: {error}",
+            parent.display()
+        ))
+    })?;
+
+    static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+    let sequence = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let temp_path = parent.join(format!(
+        ".tmp-state-{}-{sequence}-{nanos}",
+        std::process::id()
+    ));
+
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&temp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&temp_path);
+        return Err(SnapshotError::store(format!(
+            "snapshot state: cannot write temporary file: {error}"
+        )));
+    }
+    if fail_before_rename {
+        let _ = fs::remove_file(&temp_path);
+        return Err(SnapshotError::store(
+            "snapshot state: injected failure before rename",
+        ));
+    }
+    fs::rename(&temp_path, path).map_err(|error| {
+        let _ = fs::remove_file(&temp_path);
+        SnapshotError::store(format!("snapshot state: cannot rename into place: {error}"))
+    })
+}
+
 /// Options for one run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JobOptions {
     pub week_start: NaiveDate,
     pub dry_run: bool,
     pub limit_intakes: Option<usize>,
+    /// Local state file for incremental publish. None = today's full-check
+    /// behaviour for every pair. Dry runs read it (fast-path counts) but never
+    /// write it.
+    pub state_path: Option<PathBuf>,
+    /// Force full GET-checks per pair even when the state entry matches.
+    pub reconcile: bool,
 }
 
-/// Deterministic run summary. Slice counters classify each processed group by
-/// what the slice `get` observed: `slices_new` = object absent, `slices_changed`
-/// = object present with different bytes under the same content-addressed key
-/// (only possible after corruption, counted rather than trusted),
-/// `slices_unchanged` = object present with identical bytes. `pointers_written`
-/// counts actual pointer puts, so it is always 0 on a dry run;
-/// `pointers_unchanged` counts pointers whose week_start and hash already match.
+/// Deterministic run summary. In full-check mode slice counters classify each
+/// processed group by what the slice `get` observed: `slices_new` = object
+/// absent, `slices_changed` = object present with different bytes under the
+/// same content-addressed key (only possible after corruption, counted rather
+/// than trusted), `slices_unchanged` = object present with identical bytes.
+/// Fast-path pairs (state entry matches, no store calls) count in
+/// `slices_unchanged` and `pointers_unchanged`; changed-path pairs (state
+/// mismatch, slice+pointer put without a preceding get) count in
+/// `slices_changed`. `pointers_written` counts actual pointer puts, so it is
+/// always 0 on a dry run; `pointers_unchanged` counts pointers whose
+/// week_start and hash already match (or fast-path pairs). `object_gets` /
+/// `object_puts` are the actual attempted store-boundary calls this run via
+/// the counting decorator (dry run: gets counted, puts always 0; fast-path
+/// pairs contribute 0/0).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Summary {
     pub rows_in: usize,
@@ -611,6 +771,8 @@ pub struct Summary {
     pub slices_unchanged: usize,
     pub pointers_written: usize,
     pub pointers_unchanged: usize,
+    pub object_gets: usize,
+    pub object_puts: usize,
     pub dry_run: bool,
     pub wall_seconds: f64,
 }
@@ -619,7 +781,7 @@ impl fmt::Display for Summary {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
-            "rows_in={}\nrows_dropped_dedupe={}\nslices_new={}\nslices_changed={}\nslices_unchanged={}\npointers_written={}\npointers_unchanged={}\ndry_run={}\nwall_seconds={:.3}",
+            "rows_in={}\nrows_dropped_dedupe={}\nslices_new={}\nslices_changed={}\nslices_unchanged={}\npointers_written={}\npointers_unchanged={}\nobject_gets={}\nobject_puts={}\ndry_run={}\nwall_seconds={:.3}",
             self.rows_in,
             self.rows_dropped_dedupe,
             self.slices_new,
@@ -627,6 +789,8 @@ impl fmt::Display for Summary {
             self.slices_unchanged,
             self.pointers_written,
             self.pointers_unchanged,
+            self.object_gets,
+            self.object_puts,
             self.dry_run,
             self.wall_seconds
         )
@@ -650,19 +814,53 @@ fn pointer_matches(bytes: &[u8], week_start: &str, hash: &str) -> bool {
         && value.get("hash").and_then(serde_json::Value::as_str) == Some(hash)
 }
 
+fn pointer_generated_at(bytes: &[u8]) -> Option<String> {
+    let value = serde_json::from_slice::<serde_json::Value>(bytes).ok()?;
+    value
+        .get("generated_at")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+}
+
 /// Runs one snapshot job against `store`.
 ///
 /// Order of operations is part of the safety contract: the week Monday check,
 /// coverage validation and slice computation all happen before the first store
-/// call, so a fail-closed error writes nothing. `--limit-intakes` keeps the
-/// first N distinct intakes (sorted ascending, among the computed slices) and
-/// `rows_dropped_dedupe` counts only duplicates dropped inside retained slices.
-/// Per group, the slice is put first (when absent or different) and the pointer
-/// is compared and put only after the slice put succeeds; a slice failure skips
-/// that group's pointer, records an error, and processing continues with the
-/// next group. On a dry run no `put` is issued and no directory is created
-/// (store `get`s are still performed to compute the counts). `now` supplies the
-/// pointer `generated_at` timestamp; the CLI passes `Utc::now`.
+/// call, so a fail-closed error writes nothing (and writes no state file).
+/// `--limit-intakes` keeps the first N distinct intakes (sorted ascending,
+/// among the computed slices) and `rows_dropped_dedupe` counts only duplicates
+/// dropped inside retained slices.
+///
+/// Per (intake, group) pair, one of three modes applies:
+///
+/// - Fast path (only with a usable `--state` file, no `--reconcile`, and a
+///   state entry whose week_start and hash match the computed slice): zero
+///   store calls; counts in `slices_unchanged` / `pointers_unchanged`. This
+///   trusts the local state file: out-of-band bucket drift for that pair is
+///   invisible until a reconcile run.
+/// - Changed path (usable state, no `--reconcile`, entry missing or stale):
+///   put slice (content-addressed overwrite, idempotent) then put pointer,
+///   with no preceding gets; counts in `slices_changed` / `pointers_written`.
+/// - Full-check (no `--state`, `--reconcile`, or missing/corrupt/wrong-version/
+///   empty state): today's behaviour -- get slice, compare, put when
+///   absent/different; then get pointer, compare, put when week/hash differ.
+///
+/// In every mode the slice is stored before its pointer, a slice failure skips
+/// that group's pointer, records an error, and processing continues. The
+/// in-memory state entry is updated only after slice put and pointer put (or
+/// full-check verification) succeed, so a failure between slice and pointer
+/// leaves state pointing at the previous hash and a retry republishes
+/// idempotently. On a dry run no put is issued, no directory is created by the
+/// store, the state file is never written, and full/fast/changed counts are
+/// computed as above (changed path performs no gets either).
+///
+/// State persistence happens once at the end, only for non-dry runs with
+/// `--state`, when the persistable entry set differs from the loaded set (or
+/// the loaded state was unusable and at least one pair completed). The written
+/// set merges: updated entries for processed pairs plus loaded entries for
+/// pairs not processed (e.g. outside `--limit-intakes`); failed pairs keep
+/// their previous entry (or absence). `now` supplies pointer `generated_at`;
+/// the CLI passes `Utc::now`.
 pub fn run_job(
     store: &dyn SnapshotStore,
     rows: &[NormalizedRow],
@@ -682,6 +880,36 @@ pub fn run_job(
         slices.retain(|slice| allowed.contains(&slice.intake));
     }
 
+    let counting = CountingStore::new(store);
+    let store: &dyn SnapshotStore = &counting;
+
+    // Load state after build/limit: coverage and usage failures above neither
+    // emit the warning nor touch the file.
+    let loaded = match &opts.state_path {
+        Some(path) => {
+            let loaded = load_snapshot_state(path);
+            if let Some(kind) = &loaded.warning {
+                eprintln!(
+                    "warning: ignoring unreadable snapshot state at {}: {kind}",
+                    path.display()
+                );
+            }
+            loaded
+        }
+        None => LoadedSnapshotState {
+            state: SnapshotState::new(),
+            warning: None,
+        },
+    };
+    let state_usable = opts.state_path.is_some() && loaded.warning.is_none();
+    let loaded_entries = if state_usable {
+        state_entry_map(&loaded.state)
+    } else {
+        BTreeMap::new()
+    };
+    let mut persistable_entries = loaded_entries.clone();
+    let force_full_check = opts.reconcile || !state_usable || loaded_entries.is_empty();
+
     let mut summary = Summary {
         rows_in: rows.len(),
         rows_dropped_dedupe: slices.iter().map(|slice| slice.dropped_dedupe).sum(),
@@ -693,7 +921,65 @@ pub fn run_job(
     for slice in &slices {
         let label = format!("{}/{}", slice.intake, slice.group);
         let week_start_text = slice.week_start.format("%Y-%m-%d").to_string();
+        let key = (slice.intake.clone(), slice.group.clone());
 
+        if !force_full_check {
+            let entry = loaded_entries.get(&key);
+            let fast_path = entry.is_some_and(|entry| {
+                entry.week_start == week_start_text && entry.hash == slice.hash
+            });
+            if fast_path {
+                summary.slices_unchanged += 1;
+                summary.pointers_unchanged += 1;
+                continue;
+            }
+
+            // Changed path: put slice then pointer, no preceding gets.
+            summary.slices_changed += 1;
+            if !opts.dry_run {
+                if let Err(error) = store.put(&slice.slice_key, &slice.slice_bytes) {
+                    group_errors.push(format!("{label}: slice put failed: {error}"));
+                    continue;
+                }
+                let generated_at = now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+                let pointer = PointerDoc {
+                    schema_version: SCHEMA_VERSION,
+                    intake: slice.intake.clone(),
+                    group: slice.group.clone(),
+                    week_start: week_start_text.clone(),
+                    week_end: slice.week_end.format("%Y-%m-%d").to_string(),
+                    generated_at: generated_at.clone(),
+                    hash: slice.hash.clone(),
+                    row_count: slice.row_count,
+                };
+                let pointer_bytes = match serde_json::to_vec(&pointer) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        group_errors
+                            .push(format!("{label}: pointer serialisation failed: {error}"));
+                        continue;
+                    }
+                };
+                if let Err(error) = store.put(&slice.pointer_key, &pointer_bytes) {
+                    group_errors.push(format!("{label}: pointer put failed: {error}"));
+                    continue;
+                }
+                summary.pointers_written += 1;
+                persistable_entries.insert(
+                    key,
+                    SnapshotStateEntry {
+                        intake: slice.intake.clone(),
+                        group: slice.group.clone(),
+                        week_start: week_start_text,
+                        hash: slice.hash.clone(),
+                        pointer_written_at: generated_at,
+                    },
+                );
+            }
+            continue;
+        }
+
+        // Full-check mode: exactly the pre-existing get/compare/put behaviour.
         let existing_slice = match store.get(&slice.slice_key) {
             Ok(existing) => existing,
             Err(error) => {
@@ -737,17 +1023,34 @@ pub fn run_job(
             .is_some_and(|bytes| pointer_matches(bytes, &week_start_text, &slice.hash));
         if unchanged {
             summary.pointers_unchanged += 1;
+            if !opts.dry_run && opts.state_path.is_some() {
+                let pointer_written_at = existing_pointer
+                    .as_deref()
+                    .and_then(pointer_generated_at)
+                    .unwrap_or_else(|| now().format("%Y-%m-%dT%H:%M:%SZ").to_string());
+                persistable_entries.insert(
+                    key,
+                    SnapshotStateEntry {
+                        intake: slice.intake.clone(),
+                        group: slice.group.clone(),
+                        week_start: week_start_text,
+                        hash: slice.hash.clone(),
+                        pointer_written_at,
+                    },
+                );
+            }
             continue;
         }
 
         if !opts.dry_run {
+            let generated_at = now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
             let pointer = PointerDoc {
                 schema_version: SCHEMA_VERSION,
                 intake: slice.intake.clone(),
                 group: slice.group.clone(),
-                week_start: week_start_text,
+                week_start: week_start_text.clone(),
                 week_end: slice.week_end.format("%Y-%m-%d").to_string(),
-                generated_at: now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+                generated_at: generated_at.clone(),
                 hash: slice.hash.clone(),
                 row_count: slice.row_count,
             };
@@ -763,6 +1066,40 @@ pub fn run_job(
                 continue;
             }
             summary.pointers_written += 1;
+            if opts.state_path.is_some() {
+                persistable_entries.insert(
+                    key,
+                    SnapshotStateEntry {
+                        intake: slice.intake.clone(),
+                        group: slice.group.clone(),
+                        week_start: week_start_text,
+                        hash: slice.hash.clone(),
+                        pointer_written_at: generated_at,
+                    },
+                );
+            }
+        }
+    }
+
+    summary.object_gets = usize::try_from(counting.gets()).unwrap_or(usize::MAX);
+    summary.object_puts = usize::try_from(counting.puts()).unwrap_or(usize::MAX);
+
+    if !opts.dry_run {
+        if let Some(path) = &opts.state_path {
+            let differs = persistable_entries != loaded_entries;
+            let rewrite_unusable = !state_usable && !persistable_entries.is_empty();
+            if differs || rewrite_unusable {
+                let state = SnapshotState {
+                    state_version: STATE_VERSION,
+                    entries: persistable_entries.values().cloned().collect(),
+                };
+                if let Err(error) = write_snapshot_state_atomic(path, &state) {
+                    group_errors.push(format!(
+                        "snapshot state persist failed at {}: {error}",
+                        path.display()
+                    ));
+                }
+            }
         }
     }
 
@@ -772,7 +1109,6 @@ pub fn run_job(
         group_errors,
     })
 }
-
 /// Destination parsed from `--dst`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dst {
@@ -812,6 +1148,8 @@ pub struct CliArgs {
     pub input: Option<PathBuf>,
     pub dry_run: bool,
     pub limit_intakes: Option<usize>,
+    pub state_path: Option<PathBuf>,
+    pub reconcile: bool,
 }
 
 pub fn parse_cli_args(args: &[String]) -> Result<CliArgs> {
@@ -820,6 +1158,8 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliArgs> {
     let mut input: Option<PathBuf> = None;
     let mut dry_run = false;
     let mut limit_intakes: Option<usize> = None;
+    let mut state_path: Option<PathBuf> = None;
+    let mut reconcile = false;
 
     let mut index = 0usize;
     while index < args.len() {
@@ -873,6 +1213,19 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliArgs> {
                 }
                 dry_run = true;
             }
+            "--state" => {
+                let value = take_value("--state")?;
+                if value.trim().is_empty() {
+                    return Err(SnapshotError::usage("--state requires a non-empty path"));
+                }
+                state_path = Some(PathBuf::from(value));
+            }
+            "--reconcile" => {
+                if inline_value.is_some() {
+                    return Err(SnapshotError::usage("--reconcile takes no value"));
+                }
+                reconcile = true;
+            }
             "--help" | "-h" => {
                 return Err(SnapshotError::usage(
                     "--help is handled by the CLI entry point",
@@ -894,6 +1247,8 @@ pub fn parse_cli_args(args: &[String]) -> Result<CliArgs> {
         input,
         dry_run,
         limit_intakes,
+        state_path,
+        reconcile,
     })
 }
 
@@ -1008,6 +1363,48 @@ mod tests {
         assert!(parse_datestamp_iso("2026-12-07 09:00").is_err());
         assert!(parse_datestamp_iso("2026-12-07X09:00").is_err());
         assert!(parse_datestamp_iso("").is_err());
+    }
+
+    #[test]
+    fn state_write_failure_before_rename_leaves_previous_file_intact() {
+        use super::write_state_bytes_atomic;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "apu-snapshot-state-atomic-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        let target = dir.join("state.json");
+        std::fs::write(&target, b"ORIGINAL").expect("write original state");
+
+        let error = write_state_bytes_atomic(&target, b"REPLACEMENT", true)
+            .expect_err("injected pre-rename failure");
+        assert_eq!(error.kind(), super::ErrorKind::Store);
+        assert_eq!(
+            std::fs::read(&target).expect("read state back"),
+            b"ORIGINAL",
+            "previous state file must remain byte-identical"
+        );
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .expect("read dir")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".tmp-state-"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp file cleaned up: {leftovers:?}");
+
+        // Fault cleared: the same write now renames into place.
+        write_state_bytes_atomic(&target, b"REPLACEMENT", false).expect("healthy write");
+        assert_eq!(
+            std::fs::read(&target).expect("read state back"),
+            b"REPLACEMENT"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -21,6 +21,48 @@ pub trait SnapshotStore {
     fn put(&self, key: &str, bytes: &[u8]) -> Result<()>;
 }
 
+/// Decorator counting every attempted get/put at the store boundary.
+///
+/// The run engine wraps its store in this type so the summary can report the
+/// actual number of object requests issued by that run (object_gets /
+/// object_puts). Attempts are counted before delegating, so a failed call
+/// still counts as a boundary call.
+pub struct CountingStore<'a> {
+    inner: &'a dyn SnapshotStore,
+    gets: AtomicU64,
+    puts: AtomicU64,
+}
+
+impl<'a> CountingStore<'a> {
+    pub fn new(inner: &'a dyn SnapshotStore) -> Self {
+        Self {
+            inner,
+            gets: AtomicU64::new(0),
+            puts: AtomicU64::new(0),
+        }
+    }
+
+    pub fn gets(&self) -> u64 {
+        self.gets.load(Ordering::Relaxed)
+    }
+
+    pub fn puts(&self) -> u64 {
+        self.puts.load(Ordering::Relaxed)
+    }
+}
+
+impl SnapshotStore for CountingStore<'_> {
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        self.gets.fetch_add(1, Ordering::Relaxed);
+        self.inner.get(key)
+    }
+
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
+        self.puts.fetch_add(1, Ordering::Relaxed);
+        self.inner.put(key, bytes)
+    }
+}
+
 /// Filesystem-backed store rooted at a local directory.
 ///
 /// `put` writes a temporary file in the destination directory and renames it over the
