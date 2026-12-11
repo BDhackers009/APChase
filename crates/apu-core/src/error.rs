@@ -5,10 +5,15 @@ use std::fmt;
 /// Error categories that may safely cross the engine boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoreError {
+    /// Network transport or HTTP failure.
     Network,
+    /// Upstream data could not be parsed.
     Parse,
+    /// Cache read or write failure.
     Cache,
+    /// Configuration read or write failure.
     Config,
+    /// Unclassified failure; never exposes upstream text.
     Unknown,
 }
 

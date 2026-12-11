@@ -1,3 +1,5 @@
+//! HTTP portal client with retries and durable snapshot caching.
+
 use crate::{
     cache::{is_stale, CacheStore, ExamSnapshot, TimetableSnapshot},
     daily::{monday_of_apu_date, ApuClock},
@@ -118,6 +120,7 @@ impl Default for RetryPolicy {
     }
 }
 
+/// Client for the APU portal, with retries and durable snapshot caching.
 pub struct PortalClient {
     client: Client,
     retry_policy: RetryPolicy,
@@ -866,6 +869,7 @@ struct IntakeGroup {
     data: Option<String>,
 }
 
+/// Parses timetable-print HTML into normalized class rows.
 pub fn parse_timetable_html(html: &str) -> Result<Vec<ClassRow>> {
     let lowercase = html.to_ascii_lowercase();
     if lowercase.contains("no available information") {

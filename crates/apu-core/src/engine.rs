@@ -1,3 +1,5 @@
+//! High-level synchronous engine composing config, cache, and portal access.
+
 use crate::{
     cache::{is_stale, CacheStore, ExamSnapshot, TimetableSnapshot},
     config::ConfigStore,
@@ -74,6 +76,7 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// Creates an engine with real portal access using the given paths.
     pub fn new(paths: EnginePaths) -> Result<Self> {
         #[allow(unused_mut)]
         let mut portal = PortalClient::new()?;

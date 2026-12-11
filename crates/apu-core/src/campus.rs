@@ -1,7 +1,10 @@
+//! Room-availability index over the parsed campus schedule.
+
 use apu_core::portal::ScheduledClass;
 use chrono::Weekday;
 use std::{collections::HashMap, error::Error, fmt};
 
+/// Minute-of-day range of a class within a single day.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Interval {
     pub start_minute: u32,
@@ -138,6 +141,7 @@ pub struct RoomAvailability {
     pub classes: Vec<RoomDayClass>,
 }
 
+/// Filters room names by campus block or area.
 #[derive(PartialEq, Eq, Clone, Copy, Debug, Hash)]
 pub enum BlockFilter {
     All,
@@ -198,6 +202,7 @@ impl BlockFilter {
     }
 }
 
+/// Filters rooms by how long they remain free.
 #[derive(PartialEq, Eq, Clone, Copy, Debug, Hash)]
 pub enum DurationFilter {
     All,
@@ -304,6 +309,7 @@ struct AvailabilityKey {
     query: String,
 }
 
+/// Indexes scheduled classes by room and day for availability queries.
 pub struct CampusIndex {
     rooms: HashMap<String, RoomSchedule>,
     cache_key: Option<AvailabilityKey>,

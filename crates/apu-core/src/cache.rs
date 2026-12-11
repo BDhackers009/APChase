@@ -1,3 +1,5 @@
+//! Durable, regenerable portal snapshots stored under a caller-supplied cache directory.
+
 use crate::{
     config::atomic_write,
     error::Result,
@@ -45,6 +47,7 @@ pub(crate) struct StoredSnapshot<T> {
 }
 
 impl CacheStore {
+    /// Constructs a store rooted at `cache_dir`.
     pub fn new(cache_dir: PathBuf) -> Self {
         Self { cache_dir }
     }
