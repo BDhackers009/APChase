@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/apu-core", "crates/apu-ffi"]
+members = ["crates/apu-core", "crates/apu-ffi", "crates/apu-snapshot"]
 resolver = "2"
 
 [profile.release]
