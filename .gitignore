@@ -13,6 +13,7 @@
 *.jks
 *.keystore
 local.properties
+keystore.properties
 google-services.json
 service-account*.json
 apchase-s3.json
