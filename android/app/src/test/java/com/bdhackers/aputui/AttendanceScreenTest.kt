@@ -58,8 +58,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
-
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -82,7 +80,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -111,7 +108,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState.copy(summary = codeOnly),
                     onSignIn = {},
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -131,7 +127,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -155,7 +150,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -178,8 +172,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
-
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -202,8 +194,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState.copy(loading = true, summary = null, otp = "123"),
                     onSignIn = {},
-
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -224,8 +214,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = current.value,
                     onSignIn = {},
-
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -253,7 +241,6 @@ class AttendanceScreenTest {
                         otp = "123",
                     ),
                     onSignIn = {},
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -320,7 +307,6 @@ class AttendanceScreenTest {
                         otp = "123",
                     ),
                     onSignIn = {},
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -345,7 +331,6 @@ class AttendanceScreenTest {
                         otp = "123",
                     ),
                     onSignIn = {},
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -367,7 +352,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -389,7 +373,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -424,7 +407,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = AttendanceUiState(signedIn = true, summary = null, loading = false),
                     onSignIn = {},
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -449,8 +431,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = AttendanceUiState(signedIn = false),
                     onSignIn = { signInCalls += 1 },
-
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -475,7 +455,6 @@ class AttendanceScreenTest {
                         error = "Your session expired. Sign in again.",
                     ),
                     onSignIn = {},
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},
@@ -496,7 +475,6 @@ class AttendanceScreenTest {
                 AttendanceScreen(
                     state = loadedState,
                     onSignIn = {},
-                    onToggleMock = {},
                     onSignOut = {},
                     onOtpChange = {},
                     onSign = {},

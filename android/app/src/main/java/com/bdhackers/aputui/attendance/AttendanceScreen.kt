@@ -49,7 +49,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.bdhackers.aputui.BuildConfig
 import com.bdhackers.aputui.ui.theme.BoardAction
 import com.bdhackers.aputui.ui.theme.BoardActionVariant
 import com.bdhackers.aputui.ui.theme.BoardBody
@@ -76,7 +75,6 @@ fun AttendanceScreen(
     onOtpChange: (String) -> Unit,
     onSign: () -> Unit,
     onRefresh: () -> Unit,
-    onToggleMock: (Boolean) -> Unit,
     onHardRefresh: (() -> Unit)? = null,
 ) {
     PullToRefreshBox(
@@ -159,13 +157,6 @@ fun AttendanceScreen(
                 loading = state.signState is SignState.Submitting,
             )
 
-            if (BuildConfig.DEBUG) {
-                BoardAction(
-                    label = if (state.mockSign) "Test sign: on" else "Test sign: off",
-                    onClick = { onToggleMock(!state.mockSign) },
-                    variant = BoardActionVariant.Quiet,
-                )
-            }
         }
 
         when (val sign = state.signState) {

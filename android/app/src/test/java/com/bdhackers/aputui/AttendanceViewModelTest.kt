@@ -203,24 +203,6 @@ class AttendanceViewModelTest {
     }
 
     @Test
-    fun mockSignSucceedsWithoutCallingTheRealSigner() = runTest {
-        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
-        var realSignCalls = 0
-        val signer = AttendanceSigner {
-            realSignCalls += 1
-            Result.failure(IllegalStateException("network"))
-        }
-        val viewModel = AttendanceViewModel(successSource, signer, signedInSession(), StandardTestDispatcher(testScheduler))
-
-        viewModel.setMockSign(true)
-        viewModel.sign("123")
-        advanceUntilIdle()
-
-        assertTrue(viewModel.state.value.signState is SignState.Success)
-        assertEquals(0, realSignCalls)
-    }
-
-    @Test
     fun successfulSignInvalidatesAndRefreshesTheSummary() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val source = FakeSource(cached = null)

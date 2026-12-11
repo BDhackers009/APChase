@@ -10,7 +10,6 @@ import com.bdhackers.aputui.auth.SessionExpiredException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,7 +34,6 @@ data class AttendanceUiState(
     val error: String? = null,
     val otp: String = "",
     val signState: SignState = SignState.Idle,
-    val mockSign: Boolean = false,
 )
 
 class AttendanceViewModel(
@@ -51,11 +49,6 @@ class AttendanceViewModel(
 
     /** Bumped whenever the session changes so a late response cannot write into a new one. */
     private var sessionEpoch = 0
-    private val mockSigner = AttendanceSigner {
-        delay(MOCK_SIGN_DELAY_MS)
-        Result.success(SignResult())
-    }
-
     init {
         load()
     }
@@ -94,10 +87,6 @@ class AttendanceViewModel(
      */
     fun clearExpiredSession() = expireSession(notice = null)
 
-    fun setMockSign(enabled: Boolean) {
-        _state.update { it.copy(mockSign = enabled, signState = SignState.Idle, error = null) }
-    }
-
     fun sign(otp: String) {
         if (!isValidOtp(otp)) {
             _state.update { it.copy(signState = SignState.Error("Enter a 3-digit OTP.")) }
@@ -113,7 +102,7 @@ class AttendanceViewModel(
             _state.update { it.copy(signState = SignState.Submitting) }
             val result = try {
                 withContext(workDispatcher) {
-                    if (_state.value.mockSign) mockSigner.sign(otp) else signer.sign(otp)
+                    signer.sign(otp)
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -223,7 +212,6 @@ class AttendanceViewModel(
 
     companion object {
         private const val OTP_LENGTH = 3
-        private const val MOCK_SIGN_DELAY_MS = 700L
         private const val SESSION_EXPIRED_MESSAGE = "Your session expired. Sign in again."
 
         private fun isValidOtp(otp: String): Boolean =

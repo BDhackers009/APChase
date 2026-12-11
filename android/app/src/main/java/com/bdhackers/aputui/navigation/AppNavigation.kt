@@ -306,7 +306,6 @@ fun AppNavigation(
                     onSignOut = attendanceViewModel::signOut,
                     onOtpChange = attendanceViewModel::onOtpChange,
                     onSign = { attendanceViewModel.sign(attendanceState.otp) },
-                    onToggleMock = attendanceViewModel::setMockSign,
                     onRefresh = attendanceViewModel::refresh,
                     onHardRefresh = attendanceViewModel::hardRefresh,
                 )
