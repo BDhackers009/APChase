@@ -328,6 +328,12 @@ impl PortalClient {
                 Instant::now(),
                 self.snapshot_breaker_ttl,
             ) {
+                crate::snapshot::log_snapshot_fallback(
+                    crate::snapshot::SnapshotFallbackReason::BreakerOpen,
+                    intake,
+                    group,
+                    requested_monday,
+                );
                 return None;
             }
         }
@@ -341,18 +347,40 @@ impl PortalClient {
                 .join("apu-tui")
         });
         let cache = crate::snapshot::DiskSliceCache::new(cache_dir);
-        let outcome = crate::snapshot::fetch_snapshot_classes(crate::snapshot::SnapshotFetch {
-            http: &http,
-            base_url,
-            slice_cache: &cache,
-            pointer_cache: &self.snapshot_pointer_cache,
-            pointer_ttl: self.pointer_ttl,
-            intake,
-            group,
-            requested_monday,
-        });
-        match outcome {
+        let detailed =
+            crate::snapshot::fetch_snapshot_classes_detailed(crate::snapshot::SnapshotFetch {
+                http: &http,
+                base_url,
+                slice_cache: &cache,
+                pointer_cache: &self.snapshot_pointer_cache,
+                pointer_ttl: self.pointer_ttl,
+                intake,
+                group,
+                requested_monday,
+            });
+        let hit = detailed.hit;
+        let fallback_reason = detailed.fallback_reason;
+        match detailed.outcome {
             crate::snapshot::SnapshotOutcome::Success(classes) => {
+                // Exactly one decision line per enabled attempt. The
+                // defensive fallback here is unreachable: a detailed
+                // success always carries its hit facts.
+                if let Some(hit) = &hit {
+                    crate::snapshot::log_snapshot_hit(
+                        intake,
+                        group,
+                        &hit.week_start,
+                        &hit.hash,
+                        classes.len(),
+                    );
+                } else {
+                    crate::snapshot::log_snapshot_fallback(
+                        crate::snapshot::SnapshotFallbackReason::Transport,
+                        intake,
+                        group,
+                        requested_monday,
+                    );
+                }
                 let mut breakers = lock_snapshot_breakers(&self.snapshot_breakers);
                 let mut state = breakers.get(base_url).copied();
                 crate::snapshot::breaker_record_success(&mut state);
@@ -361,8 +389,22 @@ impl PortalClient {
                 }
                 Some(classes)
             }
-            crate::snapshot::SnapshotOutcome::Miss => None,
+            crate::snapshot::SnapshotOutcome::Miss => {
+                crate::snapshot::log_snapshot_fallback(
+                    fallback_reason.unwrap_or(crate::snapshot::SnapshotFallbackReason::Transport),
+                    intake,
+                    group,
+                    requested_monday,
+                );
+                None
+            }
             crate::snapshot::SnapshotOutcome::Trip => {
+                crate::snapshot::log_snapshot_fallback(
+                    fallback_reason.unwrap_or(crate::snapshot::SnapshotFallbackReason::Transport),
+                    intake,
+                    group,
+                    requested_monday,
+                );
                 let mut breakers = lock_snapshot_breakers(&self.snapshot_breakers);
                 breakers.insert(
                     base_url.to_owned(),
@@ -570,9 +612,10 @@ fn lock_snapshot_breakers(
 /// (built by `build_snapshot_client` with the resolved timeout) and a
 /// SINGLE attempt per fetch — no `get_with_retry`, no portal client.
 /// The live timetable-print path keeps its client and retry policy
-/// byte-for-byte; only snapshot GETs changed. Any reqwest error
-/// (timeout, connect, DNS, TLS) is a transport trip, classified by the
-/// caller; a non-200/304 status is returned for classification.
+/// byte-for-byte; only snapshot GETs changed. Any reqwest error is a
+/// transport trip, classified by the caller (timeouts are split out so
+/// the decision line can say `timeout`); a non-200/304 status is
+/// returned for classification.
 #[cfg(feature = "snapshot-read")]
 struct ReqwestSnapshotHttp<'a> {
     client: Option<&'a Client>,
@@ -585,15 +628,21 @@ impl crate::snapshot::SnapshotHttp for ReqwestSnapshotHttp<'_> {
         url: &str,
         if_none_match: Option<&str>,
         max_body_bytes: usize,
-    ) -> Option<crate::snapshot::HttpResponse> {
-        let client = self.client?;
+    ) -> std::result::Result<crate::snapshot::HttpResponse, crate::snapshot::SnapshotTransportError>
+    {
+        use crate::snapshot::SnapshotTransportError;
+        let client = self.client.ok_or(SnapshotTransportError::Transport)?;
         let mut headers = portal_headers();
         if let Some(etag) = if_none_match {
             if let Ok(value) = HeaderValue::from_str(etag) {
                 headers.insert(reqwest::header::IF_NONE_MATCH, value);
             }
         }
-        let response = client.get(url).headers(headers).send().ok()?;
+        let response = match client.get(url).headers(headers).send() {
+            Ok(response) => response,
+            Err(error) if error.is_timeout() => return Err(SnapshotTransportError::Timeout),
+            Err(_) => return Err(SnapshotTransportError::Transport),
+        };
         let status = response.status().as_u16();
         let etag = response
             .headers()
@@ -601,7 +650,7 @@ impl crate::snapshot::SnapshotHttp for ReqwestSnapshotHttp<'_> {
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
         if status != 200 && status != 304 {
-            return Some(crate::snapshot::HttpResponse {
+            return Ok(crate::snapshot::HttpResponse {
                 status,
                 etag,
                 body: Vec::new(),
@@ -609,11 +658,15 @@ impl crate::snapshot::SnapshotHttp for ReqwestSnapshotHttp<'_> {
         }
         if let Some(content_length) = response.content_length() {
             if content_length > max_body_bytes as u64 {
-                return None;
+                return Err(SnapshotTransportError::Transport);
             }
         }
-        let body = response.bytes().ok()?.to_vec();
-        Some(crate::snapshot::HttpResponse { status, etag, body })
+        let body = match response.bytes() {
+            Ok(bytes) => bytes.to_vec(),
+            Err(error) if error.is_timeout() => return Err(SnapshotTransportError::Timeout),
+            Err(_) => return Err(SnapshotTransportError::Transport),
+        };
+        Ok(crate::snapshot::HttpResponse { status, etag, body })
     }
 }
 fn portal_headers() -> HeaderMap {

@@ -1,6 +1,7 @@
 package com.bdhackers.aputui.data
 
 import android.content.Context
+import com.bdhackers.aputui.BuildConfig
 import com.bdhackers.aputui.engine.ApuEngine
 import com.bdhackers.aputui.engine.CampusSnapshot
 import com.bdhackers.aputui.engine.ClassEvent
@@ -162,18 +163,29 @@ class RustApuRepository internal constructor(
     }
 
     companion object {
+        // Debug-only snapshot enable: the base URL exists only as the debug
+        // build's BuildConfig.SNAPSHOT_BASE_URL (empty in release, so the
+        // release APK contains no snapshot URL at all), and stock script
+        // builds compile the native snapshot-read feature OUT, so the
+        // native side ignores it entirely. Two independent layers keep
+        // release/stock builds OFF.
+
         fun create(context: Context): RustApuRepository {
             val appContext = context.applicationContext
             return create(
                 configDir = File(appContext.noBackupFilesDir, "apu-tui"),
                 cacheDir = File(appContext.cacheDir, "apu-tui"),
                 engineFactory = { configPath, cachePath ->
-                    // Snapshot plumbing only: base URL null keeps snapshot reads
-                    // disabled (the snapshot-read feature also stays OFF in the
-                    // Android build by default), and the snapshot slice-cache dir
-                    // is the app cache dir already derived above, so slices would
-                    // live under that dir at snapshots/{hash}.json.
-                    ApuEngineOperations(ApuEngine(configPath, cachePath, null, cachePath))
+                    // Debug-only enable (BuildConfig.DEBUG gate): debug builds
+                    // pass the snapshot base URL, release builds keep it null.
+                    // The snapshot slice-cache dir is the app cache dir
+                    // already derived above, so slices live under that dir
+                    // at snapshots/{hash}.json.
+                    val snapshotBaseUrl =
+                        BuildConfig.SNAPSHOT_BASE_URL.takeIf { BuildConfig.DEBUG && it.isNotEmpty() }
+                    ApuEngineOperations(
+                        ApuEngine(configPath, cachePath, snapshotBaseUrl, cachePath)
+                    )
                 },
                 dispatcher = Dispatchers.IO.limitedParallelism(2),
             )

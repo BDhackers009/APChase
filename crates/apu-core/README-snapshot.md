@@ -5,8 +5,11 @@ timetable snapshot objects published by the `apu-snapshot` producer crate
 to a public object-storage bucket. All of this code lives in
 `src/snapshot.rs` (plus a small hook in `PortalClient::timetable`)
 behind the cargo feature `snapshot-read`. **The feature is default OFF**:
-builds without it (including the Android build of apu-core) contain none
-of this code and behave exactly as before.
+stock builds without it (including the stock Android build of apu-core)
+contain none of this code and behave exactly as before. The one opt-in
+Android enable path is debug-only and needs both layers described under
+"Android plumbing" below (native `-SnapshotRead` build + the Kotlin
+`BuildConfig.DEBUG` gate); release/stock builds remain OFF.
 
 ## Enabling
 
@@ -27,12 +30,17 @@ https://objectstorage.ap-singapore-1.oraclecloud.com/n/ax9oxhda7yii/b/apchase-sn
 
 ## Kill switches (any one disables snapshot reads)
 
-1. Build without the `snapshot-read` feature (the default).
+1. Build without the `snapshot-read` feature (the default). On Android
+   this is the stock `scripts/build-android.ps1` build (no `-SnapshotRead`):
+   the reader is not compiled in and the native side ignores any base URL.
 2. Do not set `APU_SNAPSHOT_BASE_URL` and do not pass an explicit base.
 3. Pass an empty base via `with_snapshot_base_url("")`.
+4. Android release build: `BuildConfig.DEBUG` is false, so Kotlin passes
+   a null snapshot base URL even if the native library was built with
+   `-SnapshotRead` (see "Android plumbing").
 
 With any kill switch active, `PortalClient::timetable` is the original
-timetable-print fetch, byte for byte.
+timetable-print fetch, byte for byte, and no decision line is emitted.
 
 ## Request flow
 
@@ -145,12 +153,52 @@ additions are the feature-gated builders `new_with_snapshot_base_url`,
 `with_snapshot_base_url`, `with_snapshot_cache_dir`,
 `with_snapshot_timeout_ms`, `with_snapshot_breaker_seconds`.
 
+## Decision logging (one line per enabled attempt)
+
+Every enabled `timetable()` snapshot attempt emits exactly one decision
+line through `log_snapshot_decision` in `src/snapshot.rs`. On Android the
+line is a direct `__android_log_print` call (priority INFO = 4, tag
+`APChaseSnapshot`, format `"%s"`) with no extra dependency; on every
+other target it is an `eprintln!` (desktop runs, tests). Disabled,
+no-base, and unparseable-week attempts emit nothing. A breaker-open skip
+also emits its line (`reason=breaker-open`) even though it makes zero
+snapshot HTTP attempts — that skip is a decision worth evidencing.
+Lines never contain URLs or bodies; the hit line carries only the first
+12 hex characters of the pointer hash.
+
+```
+snapshot hit: intake=<intake> group=<group> week=<week_start> hash=<first12ofhash> rows=<n>
+snapshot fallback: reason=<reason> intake=<intake> group=<group> week=<requested monday>
+```
+
+On a hit, `week` is the validated pointer's `week_start`; on a fallback
+it is the requested week's Monday (`YYYY-MM-DD`). On the device, filter
+logcat by the tag, e.g. `adb logcat -s APChaseSnapshot`.
+
+Fallback reason vocabulary (pinned; `SnapshotFallbackReason` in
+`src/snapshot.rs`). The first four rows are breaker *Miss* cases, the
+rest are *Trip* cases, except `breaker-open`, which is the portal-side
+skip before any fetch:
+
+| Reason | Class | Meaning |
+|---|---|---|
+| `breaker-open` | portal skip | Breaker open within its TTL; snapshot HTTP skipped entirely, live path runs. |
+| `pointer-404` | Miss | Pointer GET returned 404. |
+| `slice-404` | Miss | Slice GET returned 404. |
+| `week-not-covered` | Miss | Pointer is identity-valid but its week does not cover the requested Monday (R3). |
+| `hash-mismatch` | Trip | Slice bytes (within size bounds) do not hash to the pointer hash (R4). |
+| `pointer-invalid` | Trip | Pointer empty/oversized/malformed, or R1/R2/R7 failure (schema, intake/group, hash shape, week parse), or 304 with no cached pointer. |
+| `slice-invalid` | Trip | Slice empty/oversized/malformed, or R5/R6/R7 validation failure (schema, identity, week fields, row dates). |
+| `transport` | Trip | Non-timeout transport failure on pointer or slice GET (connect, DNS, TLS, oversized Content-Length, body read, or no snapshot client built). |
+| `timeout` | Trip | Whole-request timeout (`is_timeout`) on pointer or slice GET. |
+| `http-<status>` | Trip | Any other non-404 HTTP status on pointer or slice GET, e.g. `http-503`, `http-401`. (404 never uses this form; it is split into `pointer-404`/`slice-404` above.) |
+
 ## Android plumbing (feature stays OFF by default)
 
 The `snapshot-read` feature remains default OFF in Android builds; the
 normal `scripts/build-android.ps1` build (bindgen host lib + `cargo ndk`)
-passes no `--features` and is unchanged. A future feature-on Android
-build is produced by the opt-in switch (default remains off, the script
+passes no `--features` and is unchanged. A feature-on Android build is
+produced only by the opt-in switch (default remains off, the script
 stays backward compatible):
 
 ```
@@ -179,12 +227,40 @@ compiled in. `EnginePaths` carries `snapshot_base_url: Option<String>`
 and `snapshot_cache_dir: Option<PathBuf>` (additive; `EnginePaths::new`
 defaults both to disabled).
 
-Kotlin wiring is plumbing only: `RustApuRepository.create` passes
-`snapshot_base_url = null` (disabled) and `snapshot_cache_dir` = the
-app cache-derived dir it already builds (`cacheDir/apu-tui`), so when
-the feature is ever enabled with a real base URL, slices land at
-`snapshots/{hash}.json` under that dir. No UI, settings, or
-BuildConfig flags were added.
+Kotlin wiring is the debug-only enable path, with no UI, settings, or
+env plumbing: `RustApuRepository.create` declares
+`private const val SNAPSHOT_BASE_URL` (the live bucket base,
+`https://objectstorage.ap-singapore-1.oraclecloud.com/n/ax9oxhda7yii/b/apchase-snapshots/o`)
+near the engine construction and passes
+`snapshot_base_url = if (BuildConfig.DEBUG) SNAPSHOT_BASE_URL else null`,
+with `snapshot_cache_dir` unchanged (the app cache-derived dir it
+already builds, `cacheDir/apu-tui`; slices land at
+`snapshots/{hash}.json` under that dir).
+
+### Debug-only enable path and release safety (two independent layers)
+
+Snapshot reads on Android require BOTH layers; either one alone is OFF:
+
+1. **Native feature layer.** Only a `-SnapshotRead` build
+   (`./scripts/build-android.ps1 -SnapshotRead`) compiles the
+   `snapshot-read` reader into the Android `apu-ffi`/`apu-core` library.
+   The stock script build (no `--features`, the default) contains none
+   of the reader, so the native side accepts and ignores the base URL
+   entirely.
+2. **Kotlin gate layer.** Only a debug build (`BuildConfig.DEBUG` =
+   true, e.g. `assembleDebug`) passes the non-null base URL to
+   `ApuEngine`. A release build keeps it null, so the portal client has
+   no snapshot base, emits no decision lines, and runs the live path.
+
+Release-safety argument: a stock release build is OFF at layer 1 (no
+reader compiled) AND layer 2 (`DEBUG` = false keeps the base null) —
+two independent layers, either of which alone disables reads, and
+neither of which the app UI or settings can change. Even a deliberately
+feature-on (`-SnapshotRead`) library in a release APK stays disabled by
+layer 2, and a debug APK built by the stock script stays disabled by
+layer 1. Only a debug build (`assembleDebug`) of a `-SnapshotRead`
+library enables reads, which is exactly the configuration used to
+evidence hit/fallback decisions in logcat during development.
 
 ## Failure behaviour
 
@@ -192,7 +268,11 @@ Any failure — disabled, missing object, non-200 status, transport
 error/timeout, oversized/malformed body, schema/week/hash/identity
 mismatch — returns `None` from the snapshot reader and runs the
 existing timetable-print fetch unchanged. There are no new error
-surfaces and no logging of URLs or bodies.
+surfaces. The only logging is the single decision line per enabled
+attempt described above (intake/group/week, 12-char hash prefix on a
+hit, or the pinned fallback reason; never URLs or bodies), and it
+appears only when snapshot reads are enabled — never in stock/release
+Android builds or feature-off builds.
 
 ## Tests
 

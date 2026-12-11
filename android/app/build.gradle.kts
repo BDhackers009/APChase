@@ -14,9 +14,18 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Snapshot base URL is debug-only: empty in every type except debug,
+        // so release APKs contain no snapshot URL string at all.
+        buildConfigField("String", "SNAPSHOT_BASE_URL", "\"\"")
     }
 
     buildTypes {
+        debug {
+            buildConfigField(
+                "String",
+                "SNAPSHOT_BASE_URL",
+                "\"https://objectstorage.ap-singapore-1.oraclecloud.com/n/ax9oxhda7yii/b/apchase-snapshots/o\"")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

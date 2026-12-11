@@ -17,6 +17,12 @@
 //! statuses, any invalid payload) opens it for the configured TTL, and
 //! a validated success closes it. While open, snapshot reads are skipped
 //! with ZERO snapshot HTTP attempts.
+//!
+//! Decision logging: every enabled timetable() snapshot attempt emits
+//! exactly one decision line via log_snapshot_decision (Android logcat
+//! tag APChaseSnapshot, stderr elsewhere) — a hit line, or a fallback
+//! line carrying a pinned reason (see SnapshotFallbackReason). Lines
+//! never contain URLs or bodies. Disabled/no-base attempts log nothing.
 
 use crate::{cache::CacheStore, config::atomic_write, portal::ClassRow};
 use chrono::{Datelike, Duration, NaiveDate};
@@ -51,6 +57,84 @@ pub(crate) const DEFAULT_SNAPSHOT_TIMEOUT: StdDuration = StdDuration::from_milli
 /// Default circuit-breaker TTL: after a tripping failure, snapshot reads
 /// are skipped for this long before a single trial is allowed again.
 pub(crate) const DEFAULT_SNAPSHOT_BREAKER_TTL: StdDuration = StdDuration::from_secs(300);
+
+// --- Decision logging ------------------------------------------------------
+
+/// Emits one snapshot decision line. On Android this is a direct
+/// __android_log_print call (INFO, tag APChaseSnapshot) with no extra
+/// dependency; elsewhere (desktop, tests) it goes to stderr. The caller
+/// owns the format; lines must never contain URLs or bodies.
+pub(crate) fn log_snapshot_decision(msg: String) {
+    #[cfg(target_os = "android")]
+    {
+        android_log_snapshot_decision(&msg);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        eprintln!("{msg}");
+    }
+}
+
+#[cfg(target_os = "android")]
+fn android_log_snapshot_decision(msg: &str) {
+    use std::ffi::{c_char, c_int, CString};
+
+    extern "C" {
+        fn __android_log_print(prio: c_int, tag: *const c_char, fmt: *const c_char, ...) -> c_int;
+    }
+
+    const TAG: &[u8] = b"APChaseSnapshot\0";
+    const FORMAT: &[u8] = b"%s\0";
+    const PRIO_INFO: c_int = 4;
+    // A message with an interior NUL is truncated at that point rather
+    // than dropped outright.
+    let truncated = match msg.find('\0') {
+        Some(index) => &msg[..index],
+        None => msg,
+    };
+    let Ok(c_msg) = CString::new(truncated) else {
+        return;
+    };
+    // SAFETY: TAG and FORMAT are NUL-terminated byte-string literals and
+    // c_msg is a NUL-terminated CString; the "%s" format consumes exactly
+    // the one pointer vararg passed here.
+    let _ = unsafe {
+        __android_log_print(
+            PRIO_INFO,
+            TAG.as_ptr().cast::<c_char>(),
+            FORMAT.as_ptr().cast::<c_char>(),
+            c_msg.as_ptr(),
+        )
+    };
+}
+
+/// Logs the single HIT line for a validated snapshot read.
+pub(crate) fn log_snapshot_hit(
+    intake: &str,
+    group: &str,
+    week_start: &str,
+    hash: &str,
+    rows: usize,
+) {
+    let hash_prefix = hash.get(..12).unwrap_or(hash);
+    log_snapshot_decision(format!(
+        "snapshot hit: intake={intake} group={group} week={week_start} hash={hash_prefix} rows={rows}"
+    ));
+}
+
+/// Logs the single FALLBACK line for a snapshot attempt that did not
+/// produce validated classes. requested_monday is the normalised
+/// Monday of the requested week.
+pub(crate) fn log_snapshot_fallback(
+    reason: SnapshotFallbackReason,
+    intake: &str,
+    group: &str,
+    requested_monday: NaiveDate,
+) {
+    log_snapshot_decision(format!(
+        "snapshot fallback: reason={reason} intake={intake} group={group} week={requested_monday}"
+    ));
+}
 
 /// Resolves the snapshot timeout from an env value: a valid u64 ms wins,
 /// absent uses the default silently, and invalid (unparseable,
@@ -173,6 +257,92 @@ pub(crate) enum SnapshotOutcome {
     Success(Vec<ClassRow>),
     Miss,
     Trip,
+}
+
+/// Pinned fallback-reason vocabulary for the FALLBACK decision line.
+/// The string forms are stable (see README-snapshot.md):
+/// breaker-open (portal skip), pointer-404, slice-404,
+/// week-not-covered (R3), hash-mismatch (R4), pointer-invalid
+/// (R1/R2/R7 pointer failures), slice-invalid (R5/R6/R7 slice
+/// failures), transport, timeout, and http-<status> for any
+/// other non-404 HTTP status on the pointer or slice fetch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SnapshotFallbackReason {
+    BreakerOpen,
+    Pointer404,
+    Slice404,
+    WeekNotCovered,
+    HashMismatch,
+    PointerInvalid,
+    SliceInvalid,
+    Transport,
+    Timeout,
+    Http(u16),
+}
+
+impl std::fmt::Display for SnapshotFallbackReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::BreakerOpen => "breaker-open",
+            Self::Pointer404 => "pointer-404",
+            Self::Slice404 => "slice-404",
+            Self::WeekNotCovered => "week-not-covered",
+            Self::HashMismatch => "hash-mismatch",
+            Self::PointerInvalid => "pointer-invalid",
+            Self::SliceInvalid => "slice-invalid",
+            Self::Transport => "transport",
+            Self::Timeout => "timeout",
+            Self::Http(status) => return write!(formatter, "http-{status}"),
+        };
+        formatter.write_str(text)
+    }
+}
+
+/// Pointer facts needed for the HIT line: the pointer's own week start
+/// and full content hash (only the first 12 hex chars are logged).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SnapshotHitInfo {
+    pub(crate) week_start: String,
+    pub(crate) hash: String,
+}
+
+/// Detailed result of one snapshot attempt: the breaker-facing
+/// SnapshotOutcome plus, for logging, the hit facts on success or
+/// the pinned fallback reason on failure. fallback_reason is Some
+/// for every Miss/Trip produced from an enabled attempt; the defensive
+/// empty-base trip in fetch_snapshot_classes_detailed carries None
+/// (disabled attempts never reach the logger).
+#[derive(Debug, PartialEq)]
+pub(crate) struct SnapshotDetailedOutcome {
+    pub(crate) outcome: SnapshotOutcome,
+    pub(crate) hit: Option<SnapshotHitInfo>,
+    pub(crate) fallback_reason: Option<SnapshotFallbackReason>,
+}
+
+impl SnapshotDetailedOutcome {
+    fn success(classes: Vec<ClassRow>, hit: SnapshotHitInfo) -> Self {
+        Self {
+            outcome: SnapshotOutcome::Success(classes),
+            hit: Some(hit),
+            fallback_reason: None,
+        }
+    }
+
+    fn miss(reason: SnapshotFallbackReason) -> Self {
+        Self {
+            outcome: SnapshotOutcome::Miss,
+            hit: None,
+            fallback_reason: Some(reason),
+        }
+    }
+
+    fn trip(reason: SnapshotFallbackReason) -> Self {
+        Self {
+            outcome: SnapshotOutcome::Trip,
+            hit: None,
+            fallback_reason: Some(reason),
+        }
+    }
 }
 
 /// Hard body-size bounds (acceptance rule R7). Bodies larger than this are
@@ -412,14 +582,31 @@ pub(crate) fn validated_slice_classes(
 
 // --- HTTP seam -------------------------------------------------------------
 
-/// One HTTP GET result from the snapshot HTTP seam. `None` from
-/// `SnapshotHttp::get` means transport failure (timeout, connect, DNS,
-/// TLS, oversized Content-Length, or a body-read error); the caller
-/// classifies it as a breaker trip.
+/// One HTTP GET result from the snapshot HTTP seam.
 pub(crate) struct HttpResponse {
     pub(crate) status: u16,
     pub(crate) etag: Option<String>,
     pub(crate) body: Vec<u8>,
+}
+
+/// Transport failure of one snapshot GET, split only on timeout so the
+/// decision line can distinguish it: Timeout is a whole-request timeout
+/// from the snapshot client; Transport covers everything else (connect,
+/// DNS, TLS, oversized Content-Length, body-read errors, or no client).
+/// Both classify as breaker trips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SnapshotTransportError {
+    Transport,
+    Timeout,
+}
+
+impl From<SnapshotTransportError> for SnapshotFallbackReason {
+    fn from(error: SnapshotTransportError) -> Self {
+        match error {
+            SnapshotTransportError::Transport => Self::Transport,
+            SnapshotTransportError::Timeout => Self::Timeout,
+        }
+    }
 }
 
 /// Minimal GET surface the snapshot reader needs. Production code backs
@@ -428,13 +615,14 @@ pub(crate) struct HttpResponse {
 /// client or its retry policy); tests fake it without any network.
 pub(crate) trait SnapshotHttp {
     /// GET `url`, sending `If-None-Match: <etag>` when given. Bodies larger
-    /// than `max_body_bytes` must not be returned as a 200 body.
+    /// than `max_body_bytes` must not be returned as a 200 body. Err is a
+    /// transport failure (see SnapshotTransportError).
     fn get(
         &self,
         url: &str,
         if_none_match: Option<&str>,
         max_body_bytes: usize,
-    ) -> Option<HttpResponse>;
+    ) -> Result<HttpResponse, SnapshotTransportError>;
 }
 
 // --- Slice disk-cache seam -------------------------------------------------
@@ -497,10 +685,12 @@ fn lock_pointer_cache(
 
 /// Pointer fetch outcome, classified for the breaker (see
 /// `SnapshotOutcome`): an identity-valid pointer, a miss (404), or a trip.
+/// The Miss/Trip arms carry the pinned fallback reason for the decision
+/// line; the breaker still sees only Miss vs Trip.
 enum PointerFetch {
     Ready(PointerDoc),
-    Miss,
-    Trip,
+    Miss(SnapshotFallbackReason),
+    Trip(SnapshotFallbackReason),
 }
 
 /// HTTP status classification shared by pointer and slice fetches:
@@ -544,20 +734,21 @@ fn fetch_pointer(
 
     let if_none_match = cached.as_ref().and_then(|entry| entry.etag.as_deref());
     let url = pointer_url(base_url, intake, group);
-    let Some(response) = http.get(&url, if_none_match, MAX_POINTER_BYTES) else {
-        return PointerFetch::Trip;
+    let response = match http.get(&url, if_none_match, MAX_POINTER_BYTES) {
+        Ok(response) => response,
+        Err(error) => return PointerFetch::Trip(error.into()),
     };
 
     match response.status {
         200 => {
             if response.body.is_empty() || response.body.len() > MAX_POINTER_BYTES {
-                return PointerFetch::Trip;
+                return PointerFetch::Trip(SnapshotFallbackReason::PointerInvalid);
             }
             let Ok(pointer) = serde_json::from_slice::<PointerDoc>(&response.body) else {
-                return PointerFetch::Trip;
+                return PointerFetch::Trip(SnapshotFallbackReason::PointerInvalid);
             };
             if pointer_identity_week(&pointer, intake, group).is_none() {
-                return PointerFetch::Trip;
+                return PointerFetch::Trip(SnapshotFallbackReason::PointerInvalid);
             }
             let entry = PointerCacheEntry {
                 fetched_at: Instant::now(),
@@ -570,7 +761,7 @@ fn fetch_pointer(
         304 => {
             let Some(entry) = cached else {
                 // 304 without a cached entry to reuse is an invalid payload.
-                return PointerFetch::Trip;
+                return PointerFetch::Trip(SnapshotFallbackReason::PointerInvalid);
             };
             let refreshed = PointerCacheEntry {
                 fetched_at: Instant::now(),
@@ -581,8 +772,8 @@ fn fetch_pointer(
             lock_pointer_cache(pointer_cache).insert(key, refreshed);
             PointerFetch::Ready(pointer)
         }
-        status if status_is_miss(status) => PointerFetch::Miss,
-        _ => PointerFetch::Trip,
+        status if status_is_miss(status) => PointerFetch::Miss(SnapshotFallbackReason::Pointer404),
+        status => PointerFetch::Trip(SnapshotFallbackReason::Http(status)),
     }
 }
 
@@ -611,7 +802,21 @@ pub(crate) struct SnapshotFetch<'a> {
     pub(crate) requested_monday: NaiveDate,
 }
 
+/// Breaker-facing wrapper: the detailed outcome's SnapshotOutcome.
+/// Test-only: production code (portal.rs) uses the detailed variant so
+/// it can emit the one decision line; existing tests that only need
+/// the classification (Success/Miss/Trip) keep calling this.
+#[cfg(test)]
 pub(crate) fn fetch_snapshot_classes(request: SnapshotFetch<'_>) -> SnapshotOutcome {
+    fetch_snapshot_classes_detailed(request).outcome
+}
+
+/// Detailed variant of fetch_snapshot_classes: same acceptance rules and
+/// the same Success/Miss/Trip classification, plus the hit facts or the
+/// pinned fallback reason the caller needs for the one decision line.
+pub(crate) fn fetch_snapshot_classes_detailed(
+    request: SnapshotFetch<'_>,
+) -> SnapshotDetailedOutcome {
     let SnapshotFetch {
         http,
         base_url,
@@ -625,23 +830,28 @@ pub(crate) fn fetch_snapshot_classes(request: SnapshotFetch<'_>) -> SnapshotOutc
     let base = base_url.trim_end_matches('/');
     if base.is_empty() {
         // Disabled snapshot path; the caller never records this against
-        // the breaker (it checks for a configured base first).
-        return SnapshotOutcome::Trip;
+        // the breaker (it checks for a configured base first) and never
+        // logs it (no enabled attempt happened), hence no reason.
+        return SnapshotDetailedOutcome {
+            outcome: SnapshotOutcome::Trip,
+            hit: None,
+            fallback_reason: None,
+        };
     }
 
     let pointer = match fetch_pointer(http, base, pointer_cache, pointer_ttl, intake, group) {
         PointerFetch::Ready(pointer) => pointer,
-        PointerFetch::Miss => return SnapshotOutcome::Miss,
-        PointerFetch::Trip => return SnapshotOutcome::Trip,
+        PointerFetch::Miss(reason) => return SnapshotDetailedOutcome::miss(reason),
+        PointerFetch::Trip(reason) => return SnapshotDetailedOutcome::trip(reason),
     };
     // Identity was already validated when the pointer was cached/fetched;
     // a failure here is defensive. Coverage (R3) is a miss, not a trip:
     // the bucket is healthy, it just does not cover this week.
     if pointer_identity_week(&pointer, intake, group).is_none() {
-        return SnapshotOutcome::Trip;
+        return SnapshotDetailedOutcome::trip(SnapshotFallbackReason::PointerInvalid);
     }
     let Some(pointer_week) = validate_pointer(&pointer, intake, group, requested_monday) else {
-        return SnapshotOutcome::Miss;
+        return SnapshotDetailedOutcome::miss(SnapshotFallbackReason::WeekNotCovered);
     };
 
     // Slice bytes: disk cache first (re-validated against the hash before
@@ -651,14 +861,23 @@ pub(crate) fn fetch_snapshot_classes(request: SnapshotFetch<'_>) -> SnapshotOutc
         Some(bytes) if slice_bytes_trusted(&bytes, &pointer.hash) => bytes,
         _ => {
             let url = slice_url(base, intake, group, &pointer.week_start, &pointer.hash);
-            let Some(response) = http.get(&url, None, MAX_SLICE_BYTES) else {
-                return SnapshotOutcome::Trip;
+            let response = match http.get(&url, None, MAX_SLICE_BYTES) {
+                Ok(response) => response,
+                Err(error) => return SnapshotDetailedOutcome::trip(error.into()),
             };
             if status_is_miss(response.status) {
-                return SnapshotOutcome::Miss;
+                return SnapshotDetailedOutcome::miss(SnapshotFallbackReason::Slice404);
             }
-            if response.status != 200 || !slice_bytes_trusted(&response.body, &pointer.hash) {
-                return SnapshotOutcome::Trip;
+            if response.status != 200 {
+                return SnapshotDetailedOutcome::trip(SnapshotFallbackReason::Http(
+                    response.status,
+                ));
+            }
+            if response.body.is_empty() || response.body.len() > MAX_SLICE_BYTES {
+                return SnapshotDetailedOutcome::trip(SnapshotFallbackReason::SliceInvalid);
+            }
+            if !slice_bytes_trusted(&response.body, &pointer.hash) {
+                return SnapshotDetailedOutcome::trip(SnapshotFallbackReason::HashMismatch);
             }
             slice_cache.put(&pointer.hash, &response.body);
             response.body
@@ -666,11 +885,17 @@ pub(crate) fn fetch_snapshot_classes(request: SnapshotFetch<'_>) -> SnapshotOutc
     };
 
     let Ok(slice) = serde_json::from_slice::<SliceDoc>(&slice_bytes) else {
-        return SnapshotOutcome::Trip;
+        return SnapshotDetailedOutcome::trip(SnapshotFallbackReason::SliceInvalid);
     };
     match validated_slice_classes(&slice, pointer_week, intake, group) {
-        Some(classes) => SnapshotOutcome::Success(classes),
-        None => SnapshotOutcome::Trip,
+        Some(classes) => SnapshotDetailedOutcome::success(
+            classes,
+            SnapshotHitInfo {
+                week_start: pointer.week_start.clone(),
+                hash: pointer.hash.clone(),
+            },
+        ),
+        None => SnapshotDetailedOutcome::trip(SnapshotFallbackReason::SliceInvalid),
     }
 }
 
@@ -678,10 +903,11 @@ pub(crate) fn fetch_snapshot_classes(request: SnapshotFetch<'_>) -> SnapshotOutc
 mod tests {
     use super::{
         breaker_record_failure, breaker_record_success, breaker_should_skip,
-        fetch_snapshot_classes, group_slug, intake_slug, monday_of, parse_strict_date,
-        resolve_snapshot_breaker_seconds, resolve_snapshot_timeout_ms, sha256_hex,
-        validate_pointer, BreakerState, DiskSliceCache, HttpResponse, PointerCacheEntry,
-        PointerDoc, SliceCache, SliceDoc, SnapshotFetch, SnapshotHttp, SnapshotOutcome,
+        fetch_snapshot_classes, fetch_snapshot_classes_detailed, group_slug, intake_slug,
+        monday_of, parse_strict_date, resolve_snapshot_breaker_seconds,
+        resolve_snapshot_timeout_ms, sha256_hex, validate_pointer, BreakerState, DiskSliceCache,
+        HttpResponse, PointerCacheEntry, PointerDoc, SliceCache, SliceDoc, SnapshotFallbackReason,
+        SnapshotFetch, SnapshotHttp, SnapshotOutcome, SnapshotTransportError,
         DEFAULT_SNAPSHOT_BREAKER_TTL, DEFAULT_SNAPSHOT_TIMEOUT, MAX_SLICE_BYTES,
     };
     use crate::portal::{ClassRow, PortalClient};
@@ -1057,6 +1283,75 @@ mod tests {
     }
 
     #[test]
+    fn fallback_reason_vocabulary_is_pinned() {
+        assert_eq!(
+            SnapshotFallbackReason::BreakerOpen.to_string(),
+            "breaker-open"
+        );
+        assert_eq!(
+            SnapshotFallbackReason::Pointer404.to_string(),
+            "pointer-404"
+        );
+        assert_eq!(SnapshotFallbackReason::Slice404.to_string(), "slice-404");
+        assert_eq!(
+            SnapshotFallbackReason::WeekNotCovered.to_string(),
+            "week-not-covered"
+        );
+        assert_eq!(
+            SnapshotFallbackReason::HashMismatch.to_string(),
+            "hash-mismatch"
+        );
+        assert_eq!(
+            SnapshotFallbackReason::PointerInvalid.to_string(),
+            "pointer-invalid"
+        );
+        assert_eq!(
+            SnapshotFallbackReason::SliceInvalid.to_string(),
+            "slice-invalid"
+        );
+        assert_eq!(SnapshotFallbackReason::Transport.to_string(), "transport");
+        assert_eq!(SnapshotFallbackReason::Timeout.to_string(), "timeout");
+        assert_eq!(SnapshotFallbackReason::Http(503).to_string(), "http-503");
+        assert_eq!(
+            SnapshotFallbackReason::from(SnapshotTransportError::Timeout),
+            SnapshotFallbackReason::Timeout
+        );
+        assert_eq!(
+            SnapshotFallbackReason::from(SnapshotTransportError::Transport),
+            SnapshotFallbackReason::Transport
+        );
+    }
+
+    #[test]
+    fn detailed_pointer_404_carries_pinned_reason() {
+        let http = FakeHttp {
+            pointer_status: 404,
+            pointer_body: Vec::new(),
+            slice_status: 200,
+            slice_body: Vec::new(),
+            counts: Mutex::new((0, 0)),
+        };
+        let pointer_cache: Mutex<HashMap<(String, String), PointerCacheEntry>> =
+            Mutex::new(HashMap::new());
+        let outcome = fetch_snapshot_classes_detailed(SnapshotFetch {
+            http: &http,
+            base_url: "http://snapshot.invalid",
+            slice_cache: &MemoryCache::default(),
+            pointer_cache: &pointer_cache,
+            pointer_ttl: Duration::from_secs(180),
+            intake: INTAKE,
+            group: GROUP,
+            requested_monday: monday(),
+        });
+        assert_eq!(outcome.outcome, SnapshotOutcome::Miss);
+        assert_eq!(
+            outcome.fallback_reason,
+            Some(SnapshotFallbackReason::Pointer404)
+        );
+        assert!(outcome.hit.is_none());
+    }
+
+    #[test]
     fn slugs_match_producer_vectors() {
         assert_eq!(intake_slug("INTAKE_A"), "INTAKE__A-64d7274a4394");
         assert_eq!(intake_slug("AFCF2509BA"), "AFCF2509BA-439424c8bc9f");
@@ -1123,18 +1418,18 @@ mod tests {
             url: &str,
             _if_none_match: Option<&str>,
             _max_body_bytes: usize,
-        ) -> Option<HttpResponse> {
+        ) -> Result<HttpResponse, SnapshotTransportError> {
             let mut counts = self.counts.lock().expect("fake counts lock");
             if url.contains("/pointers/") {
                 counts.0 += 1;
-                Some(HttpResponse {
+                Ok(HttpResponse {
                     status: self.pointer_status,
                     etag: None,
                     body: self.pointer_body.clone(),
                 })
             } else {
                 counts.1 += 1;
-                Some(HttpResponse {
+                Ok(HttpResponse {
                     status: self.slice_status,
                     etag: None,
                     body: self.slice_body.clone(),
