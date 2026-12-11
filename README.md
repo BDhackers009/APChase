@@ -62,10 +62,11 @@ The `android-apk` workflow builds in GitHub Actions. It runs only when started m
 ## Project structure
 
 ```text
-android/          Android app (Kotlin, Jetpack Compose)
-crates/apu-core/  Shared Rust engine (portal, timetable, campus data)
-crates/apu-ffi/   UniFFI bindings exposing the Rust engine to Kotlin
-scripts/          Native build scripts that generate bindings and jniLibs
+android/            Android app (Kotlin, Jetpack Compose)
+crates/apu-core/    Shared Rust engine (portal, timetable, campus data)
+crates/apu-ffi/     UniFFI bindings exposing the Rust engine to Kotlin
+crates/apu-snapshot/ Snapshot producer for the public timetable snapshots
+scripts/            Native build scripts that generate bindings and jniLibs
 ```
 
 ## A separate terminal companion
