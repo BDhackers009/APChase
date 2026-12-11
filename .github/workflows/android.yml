@@ -58,6 +58,10 @@ jobs:
       - name: Test and assemble APKs
         run: cd android && ./gradlew testDebugUnitTest assembleDebug assembleRelease --console=plain
 
+      - name: Release gate (no debug symbols in release)
+        shell: pwsh
+        run: ./scripts/verify-release.ps1 -Apk android/app/build/outputs/apk/release/app-release-unsigned.apk
+
       - name: Package APKs
         run: |
           mkdir -p dist
