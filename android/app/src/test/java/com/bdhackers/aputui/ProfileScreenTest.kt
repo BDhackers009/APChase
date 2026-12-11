@@ -7,6 +7,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -15,10 +18,17 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.bdhackers.aputui.profile.ProfileScreen
+import com.bdhackers.aputui.updates.RELEASES_BASE_URL
+import com.bdhackers.aputui.updates.UpdateFailureKind
+import com.bdhackers.aputui.updates.UpdateManifest
+import com.bdhackers.aputui.updates.UpdateUiState
+import java.io.File
 import com.bdhackers.aputui.profile.ProfileUiState
 import com.bdhackers.aputui.ui.theme.ApuCompanionTheme
 import org.junit.Assert.assertEquals
@@ -234,6 +244,8 @@ class ProfileScreenTest {
             }
         }
 
+        // The App update section pushes the intake row below the first fold at 2x.
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
         composeRule.onNodeWithText("View").assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("Switch student").assertHeightIsAtLeast(48.dp)
     }
@@ -382,7 +394,245 @@ class ProfileScreenTest {
         composeRule.onNodeWithContentDescription("Call Off-Day Hotline 017-379 1700")
             .assertHeightIsAtLeast(48.dp)
     }
+
+    @Test
+    fun appUpdateSectionIsAbsentWhenUpdatesAreDisabled() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    updatesEnabled = false,
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("App update").assertCountEquals(0)
+        composeRule.onAllNodesWithText("Check for updates").assertCountEquals(0)
+    }
+
+    @Test
+    fun idleUpdateSectionShowsCheckActionAndFiresCallback() {
+        var checks = 0
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    updateState = UpdateUiState.Idle,
+                    updatesEnabled = true,
+                    onCheckForUpdate = { checks += 1 },
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("App update").assertCountEquals(1)
+        composeRule.onAllNodesWithText("Check for updates").assertCountEquals(1)
+        composeRule.onNodeWithText("Check for updates").performClick()
+        assertEquals(1, checks)
+    }
+
+    @Test
+    fun checkingUpdateSectionShowsLoadingCheckAction() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    updateState = UpdateUiState.Checking(manual = true),
+                    updatesEnabled = true,
+                )
+            }
+        }
+
+        composeRule.onNode(hasClickAction() and hasText("Check for updates")).assertIsNotEnabled()
+    }
+
+    @Test
+    fun availableUpdateShowsVersionAndFiresDownloadAndDismiss() {
+        var downloads = 0
+        var dismissals = 0
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    updateState = UpdateUiState.Available(updateManifestFixture()),
+                    updatesEnabled = true,
+                    onDownloadUpdate = { downloads += 1 },
+                    onDismissUpdate = { dismissals += 1 },
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("Update available: 0.1.1").assertCountEquals(1)
+        composeRule.onNodeWithText("Download").performClick()
+        assertEquals(1, downloads)
+        composeRule.onNodeWithText("Not now").performClick()
+        assertEquals(1, dismissals)
+    }
+
+    @Test
+    fun downloadingUpdateShowsIntegerPercent() {
+        val manifest = updateManifestFixture().copy(sizeBytes = 200L)
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    updateState = UpdateUiState.Downloading(
+                        manifest = manifest,
+                        downloadedBytes = 50L,
+                        totalBytes = 200L,
+                    ),
+                    updatesEnabled = true,
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("Downloading\u2026 25%").assertCountEquals(1)
+        composeRule.onAllNodesWithText("Download").assertCountEquals(0)
+    }
+
+    @Test
+    fun readyUpdateFiresInstallWithDownloadedFile() {
+        val file = File("updates/apchase-update-2.apk")
+        var installed: File? = null
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    updateState = UpdateUiState.ReadyToInstall(updateManifestFixture(), file),
+                    updatesEnabled = true,
+                    canInstallUpdates = true,
+                    onInstallUpdate = { installed = it },
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("Update 0.1.1 downloaded.").assertCountEquals(1)
+        composeRule.onNodeWithText("Install").performClick()
+        assertEquals(file, installed)
+        composeRule.onAllNodesWithText("Allow installs from APChase in system settings, then try again.")
+            .assertCountEquals(0)
+    }
+
+    @Test
+    fun readyUpdateWithoutInstallPermissionShowsNoticeAndSettingsAction() {
+        var settingsOpened = 0
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    updateState = UpdateUiState.ReadyToInstall(
+                        updateManifestFixture(),
+                        File("updates/apchase-update-2.apk"),
+                    ),
+                    updatesEnabled = true,
+                    canInstallUpdates = false,
+                    onOpenUnknownSourcesSettings = { settingsOpened += 1 },
+                )
+            }
+        }
+
+        // The notice sits below the first viewport fold; scroll the profile to it.
+        composeRule.onNode(hasScrollToIndexAction()).performTouchInput { swipeUp() }
+        composeRule.onAllNodesWithText("Allow installs from APChase in system settings, then try again.")
+            .assertCountEquals(1)
+        composeRule.onNodeWithText("Open settings").performClick()
+        assertEquals(1, settingsOpened)
+    }
+
+    @Test
+    fun manualUpToDateShowsConfirmationAndCheckAction() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    updateState = UpdateUiState.UpToDate,
+                    updatesEnabled = true,
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("You're up to date.").assertCountEquals(1)
+        composeRule.onAllNodesWithText("Check for updates").assertCountEquals(1)
+    }
+
+    @Test
+    fun manualCheckFailureShowsPinnedCopy() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    updateState = UpdateUiState.Failed(UpdateFailureKind.Check),
+                    updatesEnabled = true,
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("Could not check for updates. Try again.").assertCountEquals(1)
+    }
+
+    @Test
+    fun manualDownloadFailureShowsPinnedCopy() {
+        composeRule.setContent {
+            ApuCompanionTheme {
+                ProfileScreen(
+                    state = savedProfile,
+                    onLookupIntake = {},
+                    onQuickLookup = {},
+                    onSwitchStudent = {},
+                    onRetry = {},
+                    updateState = UpdateUiState.Failed(UpdateFailureKind.Download),
+                    updatesEnabled = true,
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("Update download failed. Try again.").assertCountEquals(1)
+    }
 }
+
+private fun updateManifestFixture(): UpdateManifest = UpdateManifest(
+    versionCode = 2L,
+    versionName = "0.1.1",
+    apkUrl = RELEASES_BASE_URL + "0.1.1/apchase-0.1.1.apk",
+    sha256 = "a".repeat(64),
+    sizeBytes = 2_000_000L,
+    notes = "",
+)
 
 private const val SWITCH_EXPLANATION =
     "Switching clears your saved TP, intake and group, the APU sign-in and the saved attendance on this device."
