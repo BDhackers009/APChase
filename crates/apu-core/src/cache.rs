@@ -1,3 +1,5 @@
+//! Durable, regenerable portal snapshots stored under a caller-supplied cache directory.
+
 use crate::{
     config::atomic_write,
     error::Result,
@@ -45,6 +47,7 @@ pub(crate) struct StoredSnapshot<T> {
 }
 
 impl CacheStore {
+    /// Constructs a store rooted at `cache_dir`.
     pub fn new(cache_dir: PathBuf) -> Self {
         Self { cache_dir }
     }
@@ -124,7 +127,11 @@ fn percent_encode(value: &str) -> String {
             encoded.push(char::from(byte));
         } else {
             // Encoding separators too prevents ambiguous identity boundaries.
-            encoded.push_str(&format!("%{byte:02X}"));
+            // Write the two uppercase hex digits directly: format! would
+            // allocate a temporary String for every non-alphanumeric byte.
+            encoded.push('%');
+            encoded.push(char::from(b"0123456789ABCDEF"[usize::from(byte >> 4)]));
+            encoded.push(char::from(b"0123456789ABCDEF"[usize::from(byte & 0x0f)]));
         }
     }
     encoded

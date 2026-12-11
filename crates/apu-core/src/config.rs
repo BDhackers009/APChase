@@ -1,3 +1,5 @@
+//! Persistent client configuration and atomic JSON writes.
+
 use crate::error::Result;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -11,6 +13,7 @@ use std::{
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Persisted client settings; snapshot fields are optional mirrors.
 #[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
     pub tp: String,
@@ -30,6 +33,7 @@ pub struct Config {
     pub snapshot_cache_dir: Option<String>,
 }
 
+/// Reads and writes a [`Config`] at a caller-supplied path.
 #[derive(Clone, Debug)]
 pub struct ConfigStore {
     path: PathBuf,
@@ -62,6 +66,7 @@ impl ConfigStore {
     }
 }
 
+/// Writes `bytes` to `path` atomically so readers never see a partial file.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let parent = path
         .parent()

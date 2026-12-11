@@ -1,7 +1,10 @@
+//! Room-availability index over the parsed campus schedule.
+
 use apu_core::portal::ScheduledClass;
 use chrono::Weekday;
 use std::{collections::HashMap, error::Error, fmt};
 
+/// Minute-of-day range of a class within a single day.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Interval {
     pub start_minute: u32,
@@ -77,18 +80,20 @@ fn parse_hh_mm(value: &str) -> Option<u32> {
 }
 
 fn parse_plain_time(value: &str) -> Option<u32> {
-    let parts: Vec<&str> = value.split_whitespace().collect();
-    if parts.len() != 2 {
+    let mut parts = value.split_whitespace();
+    let time = parts.next()?;
+    let period = parts.next()?;
+    if parts.next().is_some() {
         return None;
     }
-    let mut time_parts = parts[0].split(':');
+    let mut time_parts = time.split(':');
     let mut hour: u32 = time_parts.next()?.parse().ok()?;
     let minute: u32 = time_parts.next()?.parse().ok()?;
     if time_parts.next().is_some() {
         return None;
     }
-    let is_pm = parts[1].eq_ignore_ascii_case("PM");
-    let is_am = parts[1].eq_ignore_ascii_case("AM");
+    let is_pm = period.eq_ignore_ascii_case("PM");
+    let is_am = period.eq_ignore_ascii_case("AM");
     if !is_pm && !is_am {
         return None;
     }
@@ -138,6 +143,7 @@ pub struct RoomAvailability {
     pub classes: Vec<RoomDayClass>,
 }
 
+/// Filters room names by campus block or area.
 #[derive(PartialEq, Eq, Clone, Copy, Debug, Hash)]
 pub enum BlockFilter {
     All,
@@ -198,6 +204,7 @@ impl BlockFilter {
     }
 }
 
+/// Filters rooms by how long they remain free.
 #[derive(PartialEq, Eq, Clone, Copy, Debug, Hash)]
 pub enum DurationFilter {
     All,
@@ -304,6 +311,7 @@ struct AvailabilityKey {
     query: String,
 }
 
+/// Indexes scheduled classes by room and day for availability queries.
 pub struct CampusIndex {
     rooms: HashMap<String, RoomSchedule>,
     cache_key: Option<AvailabilityKey>,
@@ -485,10 +493,7 @@ fn status_score(status: &RoomStatus) -> i32 {
 
 fn is_online_room(room: &str) -> bool {
     let room = room.to_uppercase();
-    room.contains("ONLINE")
-        || room.starts_with("ONL")
-        || room.starts_with("ONLM")
-        || room.contains("VIRTUAL")
+    room.contains("ONLINE") || room.starts_with("ONL") || room.contains("VIRTUAL")
 }
 
 pub(crate) fn parse_weekday(value: &str) -> Option<Weekday> {

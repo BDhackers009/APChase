@@ -1,6 +1,9 @@
-use apu_core::portal::{ClassRow, Exam};
-use chrono::{DateTime, Duration, FixedOffset, NaiveDate, NaiveTime, TimeZone};
+//! Pure daily-snapshot derivation from timetable and exam rows.
 
+use apu_core::portal::{ClassRow, Exam};
+use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, NaiveTime, TimeZone};
+
+/// Fixed UTC+8 clock used for APU-local date and time derivation.
 pub struct ApuClock;
 
 impl ApuClock {
@@ -20,6 +23,13 @@ impl ApuClock {
     }
 }
 
+/// Monday of the APU week containing `today`.
+pub(crate) fn monday_of_apu_date(today: NaiveDate) -> NaiveDate {
+    let days_from_monday = today.weekday().num_days_from_monday() as i64;
+    today - Duration::days(days_from_monday)
+}
+
+/// A class meeting with its resolved APU-local start and end.
 #[derive(Clone, Debug)]
 pub struct ClassEvent {
     pub start: DateTime<FixedOffset>,
@@ -29,6 +39,7 @@ pub struct ClassEvent {
     pub lecturer: String,
 }
 
+/// An exam with a resolved APU-local start and display label.
 #[derive(Clone, Debug)]
 pub struct ExamEvent {
     pub starts_at: DateTime<FixedOffset>,
@@ -39,12 +50,14 @@ pub struct ExamEvent {
     pub venue: String,
 }
 
+/// Refresh timestamps used to label timetable and exam freshness.
 #[derive(Clone, Debug, Default)]
 pub struct Freshness {
     pub timetable: Option<DateTime<FixedOffset>>,
     pub exams: Option<DateTime<FixedOffset>>,
 }
 
+/// Today's classes plus the next class and exam.
 #[derive(Clone, Debug)]
 pub struct DailySnapshot {
     pub next_class: Option<ClassEvent>,
@@ -55,6 +68,7 @@ pub struct DailySnapshot {
     pub exam_age: Option<Duration>,
 }
 
+/// Derives the daily view from timetable and exam rows.
 pub fn build_daily_snapshot(
     classes: &[ClassRow],
     exams: &[Exam],
@@ -151,6 +165,7 @@ fn weekday_offset(value: &str) -> Option<i64> {
     }
 }
 
+/// Maps a raw exam row to an [`ExamEvent`], or `None` if unparseable.
 pub fn parse_exam(exam: &Exam) -> Option<ExamEvent> {
     let since = exam
         .since

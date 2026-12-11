@@ -1,11 +1,13 @@
+//! HTTP portal client with retries and durable snapshot caching.
+
 use crate::{
     cache::{is_stale, CacheStore, ExamSnapshot, TimetableSnapshot},
-    daily::ApuClock,
+    daily::{monday_of_apu_date, ApuClock},
     error::{CoreError, Result},
 };
 use anyhow::Context;
 use apu_core::config::atomic_write;
-use chrono::{Datelike, Duration, FixedOffset, NaiveDate, Utc};
+use chrono::{FixedOffset, NaiveDate, Utc};
 use reqwest::{
     blocking::{Client, Response},
     header::{
@@ -118,6 +120,7 @@ impl Default for RetryPolicy {
     }
 }
 
+/// Client for the APU portal, with retries and durable snapshot caching.
 pub struct PortalClient {
     client: Client,
     retry_policy: RetryPolicy,
@@ -682,11 +685,6 @@ fn monday_of_current_week() -> NaiveDate {
     monday_of_apu_date(Utc::now().with_timezone(&offset).date_naive())
 }
 
-fn monday_of_apu_date(today: NaiveDate) -> NaiveDate {
-    let days_from_monday = today.weekday().num_days_from_monday() as i64;
-    today - Duration::days(days_from_monday)
-}
-
 fn cleanup_old_caches(cache_dir: &std::path::Path, current_path: &std::path::Path) {
     let Ok(entries) = fs::read_dir(cache_dir) else {
         return;
@@ -871,6 +869,7 @@ struct IntakeGroup {
     data: Option<String>,
 }
 
+/// Parses timetable-print HTML into normalized class rows.
 pub fn parse_timetable_html(html: &str) -> Result<Vec<ClassRow>> {
     let lowercase = html.to_ascii_lowercase();
     if lowercase.contains("no available information") {
